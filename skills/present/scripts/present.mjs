@@ -41,6 +41,7 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -1333,7 +1334,14 @@ function pinnedOrg(from) {
 }
 
 /**
- * `--profile` → env → `.bisque.json` → `present` → `default` → the only one.
+ * `--profile` → node → env → `.bisque.json` → `present` → `default` → the
+ * only one.
+ *
+ * A Bisque node on this computer is signed in to the account and offers it
+ * on a unix socket, named by `BISQUE_NODE` with the account in
+ * `BISQUE_USER_ID`. A process started that way holds no key: every call
+ * goes to the socket, which adds the account's key, as the `bisque` command
+ * does with the same two variables.
  *
  * A profile named on the command line is what the person asked for on this
  * run, so it beats a key in the environment, as a flag beats an environment
@@ -1350,6 +1358,10 @@ function pinnedOrg(from) {
 export function resolveAuth({ profile, cwd = process.cwd() } = {}) {
   const envKey = process.env.BISQUE_API_KEY;
   const envUser = process.env.BISQUE_USER_ID;
+  const node = process.env.BISQUE_NODE?.trim();
+  if (!profile && node && envUser) {
+    return { node, userId: envUser, from: "environment (Bisque node)" };
+  }
   if (!profile && envKey && envUser) {
     return { apiKey: envKey, userId: envUser, from: "environment" };
   }
@@ -1456,7 +1468,7 @@ function requireAuth(flags = {}, cwd = process.cwd()) {
     profile: typeof flags.profile === "string" ? flags.profile : undefined,
     cwd,
   });
-  if (auth?.apiKey) {
+  if (auth?.apiKey || auth?.node) {
     if (!auth.from.startsWith("environment")) say(`using ${auth.from}`);
     return auth;
   }
@@ -1506,6 +1518,7 @@ async function githubOidcToken() {
 }
 
 async function authHeaders(auth) {
+  if (auth.node) return { "x-bisque-user-id": auth.userId };
   if (auth.githubOidc) {
     return { authorization: `Bearer ${await githubOidcToken()}` };
   }
@@ -1525,17 +1538,63 @@ class ApiError extends Error {
   }
 }
 
+/**
+ * One request over the Bisque node's socket: plain HTTP/1.1, the request this
+ * would have sent to bisque.cloud, without a key. The node answers with
+ * Bisque's status and body, or with its own refusal saying why.
+ */
+function nodeRequest(socketPath, target, { method, headers, body }) {
+  const payload = body === undefined ? undefined : Buffer.from(body);
+  return new Promise((resolve, reject) => {
+    const req = http.request(
+      {
+        socketPath,
+        path: target,
+        method,
+        headers: { ...headers, "content-length": payload?.length ?? 0 },
+      },
+      (res) => {
+        const chunks = [];
+        res.on("data", (chunk) => chunks.push(chunk));
+        res.on("end", () =>
+          resolve({
+            ok: res.statusCode >= 200 && res.statusCode < 300,
+            status: res.statusCode,
+            text: Buffer.concat(chunks).toString("utf8"),
+          }),
+        );
+        res.on("error", reject);
+      },
+    );
+    req.on("error", (error) =>
+      reject(
+        new Error(
+          `The Bisque node at ${socketPath} is not answering (${error.message}).`,
+        ),
+      ),
+    );
+    req.end(payload);
+  });
+}
+
 async function api(target, { method = "POST", body, auth } = {}) {
   const url = target.startsWith("http") ? target : BASE + target;
-  const res = await fetch(url, {
+  const init = {
     method,
     headers: {
       ...(auth ? await authHeaders(auth) : {}),
       ...(body === undefined ? {} : { "content-type": "application/json" }),
     },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-  });
-  const text = await res.text();
+  };
+  let res;
+  if (auth?.node && !target.startsWith("http")) {
+    res = await nodeRequest(auth.node, target, init);
+  } else {
+    const answer = await fetch(url, init);
+    res = { ok: answer.ok, status: answer.status, text: await answer.text() };
+  }
+  const text = res.text;
   let json;
   try {
     json = JSON.parse(text);
@@ -1569,6 +1628,9 @@ async function api(target, { method = "POST", body, auth } = {}) {
  * including the 412 USERNAME_REQUIRED recovery, which stays as the fallback.
  */
 async function fetchMeSafe(auth) {
+  // The node offers the public API (/v1/…) alone, so the account snapshot
+  // is out of its reach; every caller already runs without one.
+  if (auth?.node) return null;
   try {
     return await api("/api/me", { method: "GET", auth });
   } catch (error) {
@@ -2045,7 +2107,7 @@ async function cmdDoctor(flags) {
     profile: typeof flags.profile === "string" ? flags.profile : undefined,
   });
   say(
-    auth?.apiKey
+    auth?.apiKey || auth?.node
       ? `credentials: ${auth.userId} (${auth.from})`
       : auth?.error
         ? `credentials: AMBIGUOUS — ${auth.error}`
