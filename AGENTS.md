@@ -4,9 +4,10 @@ Instructions for AI coding agents working in this repository.
 
 ## What this repo is
 
-Three skills a coding agent installs to use Bisque: `present` (make a
+Four skills a coding agent installs to use Bisque: `present` (make a
 presentation people can watch and publish it), `watch` (read a published one
-as text), and `video` (render one to MP4). Each lives in `skills/<name>/` as a
+as text), `video` (render one to MP4), and `bisque-say` (speak text aloud and
+write an audio file, on this machine). Each lives in `skills/<name>/` as a
 `SKILL.md` plus scripts. Install with
 `npx skills add bisque-cloud/presenter`.
 

@@ -1349,6 +1349,10 @@ function pinnedOrg(from) {
  * then hand it one account's key in the environment and the agent can still
  * publish a test with `--profile test`.
  *
+ * On a node, `--profile test` is asked of the node rather than read from the
+ * file: the node serves the computer's test account the same way it serves
+ * the job's, and holds its key too.
+ *
  * It refuses to guess between several accounts: publishing someone's briefing
  * to the wrong account is silent and not obviously undoable. Credentials come
  * from the environment and `~/.bisque/config.json` only; `login` below always
@@ -1361,6 +1365,14 @@ export function resolveAuth({ profile, cwd = process.cwd() } = {}) {
   const node = process.env.BISQUE_NODE?.trim();
   if (!profile && node && envUser) {
     return { node, userId: envUser, from: "environment (Bisque node)" };
+  }
+  if (profile === "test" && node && envUser) {
+    return {
+      node,
+      userId: envUser,
+      nodeProfile: "test",
+      from: "environment (Bisque node, test account)",
+    };
   }
   if (!profile && envKey && envUser) {
     return { apiKey: envKey, userId: envUser, from: "environment" };
@@ -1518,7 +1530,11 @@ async function githubOidcToken() {
 }
 
 async function authHeaders(auth) {
-  if (auth.node) return { "x-bisque-user-id": auth.userId };
+  if (auth.node) {
+    return auth.nodeProfile
+      ? { "x-bisque-user-id": auth.userId, "x-bisque-profile": auth.nodeProfile }
+      : { "x-bisque-user-id": auth.userId };
+  }
   if (auth.githubOidc) {
     return { authorization: `Bearer ${await githubOidcToken()}` };
   }
