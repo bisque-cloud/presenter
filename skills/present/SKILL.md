@@ -230,6 +230,11 @@ mark every name whose spelling does not say its sound with a respelling
 Qwen3 voice was transcribed saying `Bisque` as "Bisco" until the narration carried
 `[Bisque](bisk)`.
 
+A bisque-voice older than 0.1.15 has no marker support: it says the marker
+aloud ("Bisque bisk") and captions it as `[Bisque](bisk)`. `narrate` and
+`publish` refuse that audio and print the update command; run it, then
+narrate again.
+
 When you publish, list the words you marked, in one line.
 
 ### Narrate before someone else publishes

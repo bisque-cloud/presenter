@@ -317,6 +317,24 @@ function stripPronunciation(text) {
   return out + text.slice(at);
 }
 
+/**
+ * The first `[display](spoken)` marker among the words bisque-voice reported
+ * for a slide, or null.
+ *
+ * Reported words are display words, the ones captions show. A bisque-voice
+ * older than 0.1.15 has no marker support: it hands `[Bisque](bisk)` to the
+ * voice whole, so Qwen3 says "Bisque bisk", and reports the marker as one
+ * word, so the caption shows it too. A one-word marker keeps the word count
+ * right, so the count check alone lets that audio publish. Words are joined
+ * first because a marker with a space in it is reported as two words.
+ */
+export function markerInWords(words) {
+  if (!Array.isArray(words)) return null;
+  const joined = words.map((w) => w?.word ?? "").join(" ");
+  if (stripPronunciation(joined) === joined) return null;
+  return joined.match(/\[[^\]\n]+\]\([^)\n]+\)/)?.[0] ?? joined;
+}
+
 /** A marker body that is a link target rather than a spoken form. Markdown on
  *  a slide (`[the spec](https://…)`, `[notes](./notes.md)`) parses by the same
  *  grammar, and calling it a pronunciation marker would be a false alarm. */
@@ -3434,6 +3452,18 @@ function synthesizeSlide(bin, slide, mp3, sidecar, flags, speed) {
   if (flags.device) args.push("--device", String(flags.device));
   if (flags["match-macos"]) args.push("--match-macos");
   const result = JSON.parse(runTts(bin, args, { input: slide.text }));
+  const spokenMarker = markerInWords(result.words);
+  if (spokenMarker) {
+    fail(
+      `${slide.slideKey}: this bisque-voice reported the word ` +
+        `${spokenMarker}, so it read the pronunciation marker aloud and would ` +
+        `caption it. It predates markers (0.1.15); update it, then run this ` +
+        `again:\n` +
+        (process.platform === "win32"
+          ? "  irm https://download.bisque.today/bisque-voice/install.ps1 | iex"
+          : "  curl -fsSL https://download.bisque.today/bisque-voice/install.sh | sh"),
+    );
+  }
   if (result.words.length !== slide.wordCount) {
     fail(
       `${slide.slideKey}: bisque-voice returned ${result.words.length} timings ` +
@@ -3465,6 +3495,9 @@ function readCached(sidecar, mp3, text, flags, speed) {
     if (cached.speed !== speed) return null;
     if (!fs.existsSync(mp3)) return null;
     if (sha256File(mp3) !== cached.result.hash) return null;
+    // Audio a pre-marker bisque-voice made says the marker aloud; narrate
+    // it again rather than carry it into a publish.
+    if (markerInWords(cached.result.words)) return null;
     return cached;
   } catch {
     return null;
