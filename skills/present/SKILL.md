@@ -337,6 +337,10 @@ IDs in `/api/me` under `settings.voiceClones` (`clone-default` is the original
 `settings.voiceClone`). To use a particular saved voice for one presentation,
 pass its ID with `--voice clone-<id>`; this does not change the account default.
 Each saved voice is cached separately, so switching voices keeps earlier clones.
+Beside a Bisque node, which forwards `/v1/…` alone, the same `account` and
+`settings` fields are read from `GET /v1/narration/voice` and the recording
+from `/v1/narration/voice/reference`, so `publish`, `narrate` and `doctor`
+resolve the saved voice there too, with no flag.
 
 For the original recording, `publish` makes sure the voice
 itself exists: if this machine has no cloned voice for that engine, it fetches

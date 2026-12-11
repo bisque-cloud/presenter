@@ -1215,10 +1215,10 @@ async function ensureCloneVoiceReady(bin, flags, auth, me) {
   }
   let ref;
   try {
-    ref = await api(
-      `/api/voice-clone-reference${savedCloneId ? `?voiceId=${encodeURIComponent(savedCloneId)}` : ""}`,
-      { method: "GET", auth },
-    );
+    ref = await api(cloneReferenceTarget(auth, savedCloneId), {
+      method: "GET",
+      auth,
+    });
   } catch (error) {
     if (error instanceof ApiError && error.code === "NO_VOICE_CLONE") {
       fail(
@@ -1550,7 +1550,10 @@ async function githubOidcToken() {
 async function authHeaders(auth) {
   if (auth.node) {
     return auth.nodeProfile
-      ? { "x-bisque-user-id": auth.userId, "x-bisque-profile": auth.nodeProfile }
+      ? {
+          "x-bisque-user-id": auth.userId,
+          "x-bisque-profile": auth.nodeProfile,
+        }
       : { "x-bisque-user-id": auth.userId };
   }
   if (auth.githubOidc) {
@@ -1661,12 +1664,10 @@ async function api(target, { method = "POST", body, auth } = {}) {
  * to `null` (with a note) and the caller behaves exactly as it always did —
  * including the 412 USERNAME_REQUIRED recovery, which stays as the fallback.
  */
-async function fetchMeSafe(auth) {
-  // The node offers the public API (/v1/…) alone, so the account snapshot
-  // is out of its reach; every caller already runs without one.
-  if (auth?.node) return null;
+async function fetchMeSafe(auth, flags = {}) {
+  const target = accountReadTarget(auth, flags);
   try {
-    return await api("/api/me", { method: "GET", auth });
+    return await api(target, { method: "GET", auth });
   } catch (error) {
     // A revoked key is not a blip to continue past: `api` already carries
     // the sign-in to run, and printing only "401 HTTP_ERROR" dropped it.
@@ -1678,9 +1679,47 @@ async function fetchMeSafe(auth) {
       error instanceof ApiError
         ? `${error.status} ${error.code}`
         : (error?.message ?? String(error));
-    say(`note: /api/me preflight failed (${detail}) — continuing without it.`);
+    say(
+      `note: ${target.split("?")[0]} preflight failed (${detail}) — continuing without it.`,
+    );
     return null;
   }
+}
+
+/**
+ * Where the account's settings are read from. A key reads /api/me, the
+ * whole account snapshot. A Bisque node forwards the public API (/v1/…)
+ * alone, so beside one the read is GET /v1/narration/voice: the `account`
+ * and `settings` fields of /api/me that narration uses — the account voice,
+ * the one channel's override and the selected clone's recording — and
+ * nothing else, so the code below reads both the same way. The handle the
+ * publish targets and a saved voice named with --voice clone-<id> go in the
+ * query, so the server includes that channel's voice and that recording.
+ */
+function accountReadTarget(auth, flags) {
+  if (!auth?.node) return "/api/me";
+  const query = new URLSearchParams();
+  const handle = typeof flags?.handle === "string" ? flags.handle.trim() : "";
+  if (handle) query.set("handle", handle);
+  if (
+    typeof flags?.voice === "string" &&
+    /^clone-[a-z0-9-]{1,64}$/.test(flags.voice)
+  ) {
+    query.set("voiceId", flags.voice);
+  }
+  const q = query.toString();
+  return `/v1/narration/voice${q ? `?${q}` : ""}`;
+}
+
+/** The recording a clone is made from: /api/voice-clone-reference by key,
+ *  and the same payload at /v1/narration/voice/reference through a node. */
+function cloneReferenceTarget(auth, savedCloneId) {
+  const base = auth?.node
+    ? "/v1/narration/voice/reference"
+    : "/api/voice-clone-reference";
+  return savedCloneId
+    ? `${base}?voiceId=${encodeURIComponent(savedCloneId)}`
+    : base;
 }
 
 /**
@@ -1862,7 +1901,7 @@ export function applyFallbackVoice(flags, me, { accountless = false } = {}) {
   if (!me && !accountless) {
     return (
       "could not read this account's saved voice from bisque.cloud " +
-      "(/api/me failed, see the note above), so the voice it would narrate " +
+      "(the settings read failed, see the note above), so the voice it would narrate " +
       `in is unknown. Not falling back to ${fallback}: that may not be the ` +
       "voice saved for this channel. Retry, or pass --voice <engine:voice> " +
       "to choose one."
@@ -2162,13 +2201,19 @@ async function cmdDoctor(flags) {
   // Account preflight: the same /api/me the publish path consults, so a
   // missing username is discovered here, not one minute into a publish.
   let settings = {};
-  if (auth?.apiKey) {
-    const me = await fetchMeSafe(auth);
+  if (auth?.apiKey || auth?.node) {
+    const me = await fetchMeSafe(auth, flags);
     if (me) {
       const acct = me.account ?? {};
+      // Through a node the read is /v1/narration/voice, which carries no
+      // tier or credits: the account line names the account alone.
       say(
         `account    : ${acct.email ?? acct.userId ?? auth.userId}` +
-          ` — tier ${me.tier ?? "?"}, credits ${me.credits?.balance ?? 0}`,
+          (me.tier
+            ? ` — tier ${me.tier}, credits ${me.credits?.balance ?? 0}`
+            : auth.node
+              ? " (through the Bisque node)"
+              : ""),
       );
       const handles = Array.isArray(acct.handles) ? acct.handles : [];
       if (acct.username) {
@@ -2493,9 +2538,20 @@ async function cmdNarrate(flags) {
   const htmlPath = path.resolve(flags.html ?? "index.html");
   let auth = null;
   let me = null;
-  if (typeof flags.profile === "string") {
+  // --profile names the account to narrate for. Beside a Bisque node the
+  // environment names it (BISQUE_NODE + BISQUE_USER_ID), the way a job is
+  // started, so its saved voice is read without a flag.
+  // With a stock --voice <engine:voice> already chosen, the node is not
+  // asked, so narrate runs as it did before the node could answer. A cloned
+  // voice still needs the account for its reference recording.
+  const node = resolveAuth({ cwd: path.dirname(htmlPath) })?.node;
+  const chosen =
+    typeof flags.voice === "string" &&
+    flags.voice.includes(":") &&
+    !isCloneEngine(engineFor(flags));
+  if (typeof flags.profile === "string" || (node && !chosen)) {
     auth = requireAuth(flags, path.dirname(htmlPath));
-    me = await fetchMeSafe(auth);
+    me = await fetchMeSafe(auth, flags);
     if (!me)
       fail(
         "Cannot read the account's narration settings; nothing was synthesized.",
@@ -2821,14 +2877,14 @@ async function cmdPublish(flags) {
   // handler below remains as the fallback.
   // A repository publishing with its GitHub identity has no account, so
   // there is no saved voice to read and nothing to wait for.
-  const me = auth.githubOidc ? null : await fetchMeSafe(auth);
+  const me = auth.githubOidc ? null : await fetchMeSafe(auth, flags);
   if (
     !me &&
     typeof flags.voice === "string" &&
     /^clone-[a-z0-9-]{1,64}$/.test(flags.voice)
   ) {
     fail(
-      "Could not read this saved voice from your account. Retry when /api/me is available.",
+      "Could not read this saved voice from your account (see the note above). Retry when the account's settings can be read.",
     );
   }
   if (me) {
