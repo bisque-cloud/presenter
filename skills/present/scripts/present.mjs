@@ -2952,6 +2952,8 @@ async function cmdPublish(flags) {
   }
   if (org) say(`org: publishing into ${org} on bisque.team`);
 
+  const delivery = publishDelivery(flags, auth, org);
+
   // Who made this. The agent names the model it is running as; the engine
   // that actually spoke is derived here rather than asked for, because the
   // script is the only party that knows which voice synthesis really used.
@@ -2967,6 +2969,7 @@ async function cmdPublish(flags) {
       : {}),
     ...(flags.handle ? { handle: flags.handle } : {}),
     ...(org ? { org, ...(flags.group ? { group: flags.group } : {}) } : {}),
+    ...(delivery ? { delivery } : {}),
     visibility: flags.visibility ?? (org ? "org" : "unlisted"),
     ...(voiceId ? { voiceId } : {}),
     // The exact voice the audio below is synthesized in. `voiceId` can only
@@ -3174,6 +3177,13 @@ async function cmdPublish(flags) {
     if (creation.carriedAssets?.length) {
       say(
         `carried forward: ${creation.carriedAssets.length} asset(s) already in the bucket`,
+      );
+    }
+    if (creation.delivery) {
+      say(
+        creation.delivery.project
+          ? `filed under project ${creation.delivery.project} for task ${creation.delivery.work_id}`
+          : `delivered for task ${creation.delivery.work_id}; the task has no project`,
       );
     }
     say(
@@ -4217,6 +4227,29 @@ const BOOLEAN_FLAGS = new Set([
  * the process's environment as its context. Like Node's `util.parseArgs`,
  * such a value is refused as ambiguous; `--title=--whatever` passes it.
  */
+/**
+ * The Bisque Factory task a publish is a result of, so the presentation is
+ * filed under the task's project, or null. Without `--delivery`,
+ * `$BISQUE_DELIVERY` names it when this publishes as the account the
+ * environment gives the job; a test under `--profile`, or a company
+ * publish, is never a task's result.
+ */
+export function publishDelivery(flags, auth, org, env = process.env) {
+  if (flags.delivery === true) {
+    fail('--delivery needs a task, like fac_…/job-…, or "" for none.');
+  }
+  if (flags.delivery !== undefined) {
+    const named = flags.delivery.trim() || null;
+    if (named && org) fail("--delivery and --org are mutually exclusive.");
+    return named;
+  }
+  const environmentAccount =
+    (auth.node && !auth.nodeProfile) || auth.from === "environment";
+  return !org && environmentAccount
+    ? env.BISQUE_DELIVERY?.trim() || null
+    : null;
+}
+
 export function parseFlags(argv) {
   const flags = {};
   const rest = [];
@@ -4353,7 +4386,7 @@ const USAGE = `usage:
                            [--org SLUG] [--group ID]
                            [--context context.md] [--design design.md]
                            [--description description.txt]
-                           [--made-with "Model Name"]
+                           [--made-with "Model Name"] [--delivery fac_…/job-…]
                            [--engine E] [--align A|none] [--speed 1.0] [--match-macos]
                            [--device auto|cpu|gpu] [--audio-dir audio] [--all]
                            [--keep-open] [--best-effort] [--require-audio]
@@ -4382,6 +4415,12 @@ instead of narrating again, on any machine.
 --made-with credits the models behind the presentation. Pass the model you are
 running as ("Claude Opus 5", "GPT-5.4 mini"); the narrating voice is added for
 you. Viewers see the list in the watch page's ⋯ menu.
+
+--delivery names the Bisque Factory task this presentation is a result of
+(fac_…/job-… or fac_…/wrk_…), and files it under that task's project in your
+library; who can watch it does not change. It defaults to $BISQUE_DELIVERY
+when publishing as the account in the environment, never under --profile.
+--delivery "" sends none.
 
 --description sets the text under the player on the watch page: a line or two
 on what it covers, then its sources. Plain text; web URLs become links. Omit it

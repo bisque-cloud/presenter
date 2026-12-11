@@ -312,6 +312,11 @@ Add `--engine`/`--align` when more than one is installed, `--speed` (default
 prints the `webUrl` — give that to the user. Report any `staleSlides` or
 warnings it prints rather than hiding them.
 
+In a Bisque Factory job, `publish` files the presentation under the task's
+project by itself, from `$BISQUE_DELIVERY`, and prints the project it filed
+it under. A test under `--profile test` is never filed. `--delivery <task>`
+names a task by hand; `--delivery ""` sends none.
+
 Pass `--voice` only when the user picked a voice in this conversation (step 1
 or by naming one). Otherwise leave it off: `publish` preflights the account, and
 when `--voice`/`--engine` are omitted the channel's saved voice, else the
