@@ -8,6 +8,13 @@ description: Quickly turns a design doc, a pull request, a website, or anything 
 You author one `index.html`, `bisque-voice` narrates it **on this machine**, and
 Bisque publishes it. Free, unlimited, identical on macOS, Linux and Windows.
 
+**Publish slides first.** For a user-requested presentation, including a
+translation, run `publish` directly after the text and pronunciation checks.
+It shows the slides and narration progress while audio streams in, one slide
+at a time. Do not run standalone `narrate` first for ordinary verification.
+Review generated audio during or after publication and republish only fixes.
+(Set 2026-12-16.)
+
 `scripts/present.mjs` in this skill directory does the mechanical half — narration
 extraction, synthesis, publish, upload, complete. Run it with `node` (18+) or
 `bun`; below, `present.mjs` means that file's absolute path.
@@ -237,38 +244,6 @@ narrate again.
 
 When you publish, list the words you marked, in one line.
 
-### Narrate before someone else publishes
-
-When you stop before `publish` and a later step publishes the folder (a CI
-job, inside anthropics/claude-code-action), narrate it yourself first, so the
-narration you judged is the narration that ships. It needs no account:
-
-```sh
-node present.mjs narrate --html index.html --voice <engine:voice>
-```
-
-For a saved account voice, including a cloned voice, pass `--profile <account>`
-instead of `--voice`. This uses the same account settings and local clone
-preparation as `publish`, and writes the audio before anything is published.
-An explicit `--voice` still wins over the saved setting.
-
-Use the voice the task names, else `kokoro:af_heart`. bisque-cloud/presenter's
-`presentation:` input publishes in the voice and speed you narrated in; any
-other `publish` narrates again unless it names the same ones. It writes `audio/` beside `index.html` and prints, per
-slide, what the voice actually produced: `durationMs`, every word with its
-`start` and `end` in seconds, `pronunciationWarnings` the engine raised while
-speaking, and `exact` (`false` means the timings are estimates). Judge it:
-
-1. Any `pronunciationWarnings` entry is a word to fix with a marker, as above.
-2. A word whose time is out of line with its length — a short word held long,
-   a long name rushed — is one the voice stumbled on. Look it up in the
-   pronunciation report and mark it if it is wrong.
-3. A slide that runs much longer than what it shows needs shorter narration.
-
-Edit, then run `pronunciation-report` and `narrate` again; only the slides
-whose narration changed are synthesized again. Leave `audio/` in the folder:
-a `publish` of it in the same voice and speed uploads that audio as it is.
-
 ### Publishing into a company (bisque.team)
 
 If the user asks to publish for their team or company, add `--org <slug>`
@@ -280,8 +255,14 @@ in `.bisque.json`. Do not pass `--handle` with `--org`.
 
 ## 4. Publish
 
+Use `publish`, not `narrate` followed by `publish`. It opens the slides and
+prints the watch URL before synthesis, then uploads each slide's audio as it
+finishes. Share that URL as soon as it appears; do not wait for all narration
+to finish before giving the user something to watch.
+
 With a Kokoro voice, publish only after the pronunciation report has run on
-this exact narration and you have read it.
+this exact narration and you have read it. These text and pronunciation checks
+do not require generating all audio before publication.
 
 ```sh
 node present.mjs publish --html index.html \
@@ -349,6 +330,37 @@ flow) and runs `bisque-voice clone` locally, once. If the account has no
 recording, it stops and says to record one at bisque.cloud/welcome — relay
 that; never ask the user to produce a recording in the terminal.
 
+### Exceptions: requested prepublication review and authoring-only CI
+
+Only when the user explicitly asks to review audio before publication, run:
+
+```sh
+node present.mjs narrate --prepublication-review --html index.html --voice <engine:voice>
+```
+
+Workers identified by `BISQUE_NODE` or `BISQUE_DELIVERY` refuse standalone
+`narrate` without `--prepublication-review`, before synthesis. Do not add the
+flag to perform ordinary verification or because the input is a translation.
+For a saved account voice, including a clone, omit `--voice`. Beside a Bisque
+node (`BISQUE_NODE`) the account's settings are read without a flag; anywhere
+else, a worker with only `BISQUE_DELIVERY` included, pass `--profile <account>`.
+
+In an authoring-only CI session that cannot publish, such as inside
+anthropics/claude-code-action, standalone `narrate` still prepares the folder
+for the later publishing job. It needs no account when passed `--voice`.
+Use the voice the task names, else `kokoro:af_heart` in that accountless CI
+session. bisque-cloud/presenter's `presentation:` input publishes in that
+voice and speed.
+
+`narrate` writes `audio/` beside `index.html` and prints each slide's
+`durationMs`, word timings, `pronunciationWarnings`, and `exact` (`false`
+means estimated timings). Review those and listen where needed. Fix
+pronunciation warnings with markers, investigate unusual word timings, and
+shorten narration that runs much longer than its slide needs. After an edit,
+rerun the pronunciation check and `narrate` with the same review flag when
+required. Only changed narration is synthesized again. Leave `audio/` in the
+folder: a later `publish` in the same voice and speed reuses it.
+
 ## 5. Edits are cheap — never re-narrate everything
 
 To repair caption and cue timings on existing local audio without another
@@ -372,10 +384,12 @@ stops if any matching local recording is missing, so nothing is synthesized.
 
 Editing a slide and re-running the same `publish` command is the whole point:
 
-1. It publishes **without audio** first, purely to ask the server what changed.
-   Unchanged slides carry their audio forward; the response's `staleSlides`
-   names the ones that actually need synthesizing.
-2. It synthesizes **only those**, then publishes for real.
+1. It puts the slides online first. Unchanged slides carry their audio
+   forward; the response's `needsAudio` names the ones to synthesize.
+2. For each of those slides, it synthesizes or reuses local audio, uploads it,
+   and updates narration progress before starting the next slide.
+3. It finalizes after the last slide. The watch URL already works while this
+   runs.
 
 So a one-slide fix costs one slide of synthesis, not the whole presentation, and
 an HTML-only edit (layout, colors, a cue marker moved) costs none at all. Pass

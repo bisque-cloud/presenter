@@ -97,17 +97,18 @@ Leave `voiceId` out unless the user names a voice. The account's own saved
 voice is used, and picking one for them overrides a choice they already made at
 bisque.cloud/account.
 
-## 5. Wait for it, then hand over the link
+## 5. Hand over the link while narration streams in
 
-The call returns a `presentationId`, a `webUrl`, and a `status`. `ready` means
-it is live now. `queued` means the recording is still running: poll
-`get_presentation_status` with the `presentationId`, spacing the calls out, until
-it reports ready. A longer presentation takes longer — the wait scales with how
-much there is to say.
+The call returns a `presentationId`, a `webUrl`, and a `status`. Give the user
+the `webUrl` immediately, including for translations. The slides are viewable
+while narration is generated, and the player follows its progress. `queued`
+means recording is still running, not that the link must be held back.
+Do not poll `get_presentation_status` before replying; use it only when the
+user asks whether narration is done. (Set 2026-12-16.)
 
-Then give the user the `webUrl`, and say what it is: slides that play with the
-script spoken over them, in any browser, no sign-in. Don't paste the HTML into
-the conversation; the file on disk and the link are the deliverable.
+Say what the link is: slides that play with the script spoken over them, in
+any browser. Don't paste the HTML into the conversation; the file on disk and
+the link are the deliverable.
 
 ## 6. Revising is cheap
 

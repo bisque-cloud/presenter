@@ -16,16 +16,11 @@
   node present.mjs wait    --presentation ID --survey ID
  *   node present.mjs finish  --presentation ID
  *
- * `publish` implements the update loop the whole feature exists for:
- *
- *   1. POST /api/presentations/publish-narrated with NO audio. The response's
- *      `staleSlides` names exactly the narrated slides whose text changed;
- *      every other slide's audio carries forward untouched. (A first publish
- *      has nothing to carry, so the server answers 400 NO_AUDIO — that is not
- *      a failure, it means "all of them".)
- *   2. Synthesize ONLY those slides with `bisque-voice`.
- *   3. POST again with just that audio, PUT each MP3 to its returned upload
- *      URL, POST the returned `completeUrl` with the returned `files`.
+ * `publish` opens the slides first at POST /v1/presentations and prints the
+ * watch URL. For each slide in `needsAudio`, it synthesizes or reuses local
+ * audio, uploads it, and PATCHes the slide before starting the next one.
+ * Unchanged narration carries forward. Finally it POSTs :finalize.
+ * The publish-narrated path below is only for servers without this API.
  *
  * So editing one slide of a twelve-slide presentation costs one slide of
  * synthesis, not twelve.
@@ -2535,6 +2530,18 @@ function cmdPronunciationReport(flags) {
  * before anything is published.
  */
 async function cmdNarrate(flags) {
+  if (
+    (process.env.BISQUE_NODE || process.env.BISQUE_DELIVERY) &&
+    flags["prepublication-review"] !== true
+  ) {
+    fail(
+      "Workers publish slides first and stream narration as it is generated. " +
+        "Run `publish` instead of `narrate`, including for translations and " +
+        "ordinary audio checks. Nothing was synthesized or published. " +
+        "Only when the user explicitly requested audio review before publication, " +
+        "run `narrate --prepublication-review`.",
+    );
+  }
   const htmlPath = path.resolve(flags.html ?? "index.html");
   let auth = null;
   let me = null;
@@ -4274,6 +4281,7 @@ const BOOLEAN_FLAGS = new Set([
   "match-macos",
   "no-smoke",
   "require-audio",
+  "prepublication-review",
 ]);
 
 /**
@@ -4432,7 +4440,7 @@ const USAGE = `usage:
                            [--engine E]
   node present.mjs narrate [--html index.html] (--voice <engine:voice> | --profile <account>) [--speed 1.0]
                            [--engine E] [--align A|none] [--device auto|cpu|gpu]
-                           [--audio-dir audio]
+                           [--audio-dir audio] [--prepublication-review]
   node present.mjs align   [--html index.html] --align <installed-aligner>
                            [--device auto|cpu|gpu] [--audio-dir audio]
   node present.mjs publish [--html index.html] [--voice <engine:voice>]
@@ -4464,9 +4472,13 @@ Pass --voice clone-<id> to choose one of your saved cloned voices for this
 publish without changing the default. Other voices keep engine:voice syntax.
 Saved cloned voices each keep their own local cache.
 
-narrate narrates every slide here and publishes nothing, with no account. A
-later publish of the folder in the same voice and speed uploads that audio
-instead of narrating again, on any machine.
+publish puts the slides online first, prints the watch URL, and adds each
+slide's narration as it is generated. Use it directly, including for translations.
+narrate writes local audio and publishes nothing. In a worker (BISQUE_NODE or
+BISQUE_DELIVERY), it requires --prepublication-review: pass that only when the
+user explicitly requested audio review before publication, not for ordinary
+verification. Authoring-only CI without those variables can still narrate for
+a later publisher. A later publish in the same voice and speed reuses the audio.
 
 --made-with credits the models behind the presentation. Pass the model you are
 running as ("Claude Opus 5", "GPT-5.4 mini"); the narrating voice is added for
