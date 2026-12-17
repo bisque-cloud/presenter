@@ -23,16 +23,26 @@ curl -s -H "Authorization: Bearer $BISQUE_API_KEY" \
   "https://bisque.today/api/presentations/context?url=https://bisque.today/p/siderakis/this-week-in-bun"
 ```
 
-**Send credentials whenever you have them.** Resolve a key exactly the way
-`present` does, taking the first that exists:
+**Read as the user whenever you can.** Take the first of these that works:
 
-1. `$BISQUE_API_KEY` together with `$BISQUE_USER_ID` in the environment.
-2. `~/.bisque/config.json`, whose profiles look like
-   `profiles.<name>.apiKey` / `.userId`. Pick `$BISQUE_PROFILE`, or the
-   `profile` in a `.bisque.json` in the working directory; failing that the
-   profile named `present`, then `default`, then the only usable one. When
-   several are configured and none is pinned, ask which account rather than
-   guessing — the wrong one silently reads as a different person.
+1. The `bisque` command, when it is installed. It finds the account itself —
+   a Bisque node on this computer (`$BISQUE_NODE`), `$BISQUE_API_KEY`, or the
+   profile `bisque login` saved — so you never handle a key. It answers the
+   same response as the curl above:
+
+   ```sh
+   bisque api GET /v1/channels/siderakis/presentations/this-week-in-bun/context
+   ```
+
+   The path is `/v1/channels/<handle>/presentations/<slug>/context`, the two
+   parts of the watch link after `/p/` (`owner~repo` for a repository's
+   channel). With `$BISQUE_NODE` set, this is the only way: the node holds the
+   key, and it reads as the account it is signed in as.
+
+2. `$BISQUE_API_KEY` in the environment, sent as the header above. Never
+   pull a key out of a config file yourself; for a private presentation with
+   neither, have the user install the `bisque` command and sign in with
+   `bisque login`.
 
 **No key anywhere is fine.** Drop the header and fetch it plain — public and
 unlisted presentations are served to anonymous callers:
@@ -45,10 +55,9 @@ If a key exists but the response is 401, it was revoked or replaced. Say so
 and retry without the header rather than stopping — the presentation may well
 be public. For the user's own private ones, the fix is to sign in again as that
 same profile: `bisque login --profile <name>`, or `node present.mjs login
---profile <name>`; either writes the new key over the dead one. A profile with
-no `apiKey` was signed in by `bisque` 0.25.0 or earlier, which kept the key in
-the macOS keychain where only that command can read it; `bisque update` and
-`bisque login --profile <name>` once moves it into the file.
+--profile <name>`; either writes the new key over the dead one. With
+`$BISQUE_NODE` set there is no profile to sign in: the node is signed in for
+the user, and `bisque` refuses `login` there.
 
 The target can be given either way:
 
@@ -110,7 +119,8 @@ been saying — pull each and reason across them.
   that many content slides were dropped at publish time. Say so before
   summarizing, and never describe such a summary as complete.
 - **A 404 means not found or not shared** — the two are deliberately
-  indistinguishable. Ask the user to check the link, or to make the
-  presentation unlisted if it's theirs. Don't guess at other slugs.
+  indistinguishable. If it's the user's own private presentation, read it as
+  them (`bisque api`, step 1); never change its visibility to read it.
+  Otherwise ask the user to check the link. Don't guess at other slugs.
 - **Don't re-narrate or republish to read something.** This reads what is
   already published; `/present` is what changes a presentation.

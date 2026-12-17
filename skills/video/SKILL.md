@@ -9,8 +9,8 @@ description: Turns a published presentation into an MP4 you can upload. Use when
 a watch URL and it fetches the presentation, its narration and its images,
 draws every frame with the real player, and writes a file.
 
-Anything with a watch URL can become a video — the user's own presentations
-and anyone else's public ones.
+Anything with a watch URL can become a video — the user's own presentations,
+private ones included, and anyone else's public or unlisted ones.
 
 ## 1. Check the machine
 
@@ -62,6 +62,10 @@ Useful flags:
   run it**, so you can report real progress instead of watching a blank
   terminal. Every line has `event` and `stage`; the last line is `done` or
   `error`.
+- `--profile <name>` — the `bisque` CLI profile to read a private
+  presentation as, when the user has several accounts. With `$BISQUE_NODE`
+  set, the node's account is the one that reads, and `test` is the only
+  profile `bisque` accepts.
 - `--fps`, `--width`, `--height`, `--crf` — only when the user asks for
   something specific.
 
@@ -85,9 +89,16 @@ somewhere — YouTube, a Slack message, a folder — do that next.
 
 - **Absolute path.** `~/.bisque/bin/bisque-video`. `command -v` reports
   "missing" on machines where it is installed.
-- **A private presentation can't be fetched by URL.** If `export` says so, the
-  presentation is not public or unlisted. Offer to make it unlisted. Don't try
-  to work around it.
+- **A private presentation exports as its owner, and stays private.**
+  `export` reads it as the account the `bisque` CLI is signed in as, so the
+  watch URL works as it is. Never change its visibility to make a video. If
+  `export` says to run `bisque update`, run it; if it says to sign in, start
+  `bisque login` for the user to approve. Then export again. With
+  `$BISQUE_NODE` set, never run `bisque login` or pass another profile:
+  `bisque` refuses both there, because the node is signed in for the user. If
+  it says the account can't read it, check the link with the user: it may not
+  exist, may still be publishing, or may belong to another of their accounts,
+  which `--profile` selects where there is no node.
 - **Never re-narrate to make a video.** The audio is already published; this
   downloads it. If the user wants different narration, that's `/present`
   republishing the presentation, and the video is rendered after.
