@@ -1549,7 +1549,7 @@ async function authHeaders(auth) {
           "x-bisque-user-id": auth.userId,
           "x-bisque-profile": auth.nodeProfile,
         }
-      : { "x-bisque-user-id": auth.userId };
+      : { "x-bisque-user-id": auth.userId, ...deliveryHeader(auth) };
   }
   if (auth.githubOidc) {
     return { authorization: `Bearer ${await githubOidcToken()}` };
@@ -1557,7 +1557,36 @@ async function authHeaders(auth) {
   return {
     authorization: `Bearer ${auth.apiKey}`,
     "x-bisque-user-id": auth.userId,
+    ...deliveryHeader(auth),
   };
+}
+
+/**
+ * The account the environment gives a job: a Bisque node's, or a key in the
+ * environment. Only it is a Factory task's; a `--profile` is the person's
+ * own choice on this run, such as `--profile test`.
+ */
+function environmentAccount(auth) {
+  return (auth.node && !auth.nodeProfile) || auth.from === "environment";
+}
+
+/**
+ * `X-Bisque-Delivery`: the Factory task this run works on, as the `bisque`
+ * command sends it. Bisque reads it to act as the member who asked for the
+ * task once they allowed it, and otherwise to let the run publish only the
+ * task's result (functions/bisque `artifacts/requester-account.ts`). A
+ * publish names the task it delivers to (`auth.delivery`, set by
+ * `publishDelivery`, null for a company publish or `--delivery ""`);
+ * anything else names `$BISQUE_DELIVERY`.
+ */
+export function deliveryHeader(auth, env = process.env) {
+  const delivery =
+    auth.delivery !== undefined
+      ? auth.delivery
+      : environmentAccount(auth)
+        ? env.BISQUE_DELIVERY?.trim() || null
+        : null;
+  return delivery ? { "x-bisque-delivery": delivery } : {};
 }
 
 // ─── HTTP ────────────────────────────────────────────────────────────────
@@ -1670,6 +1699,17 @@ async function fetchMeSafe(auth, flags = {}) {
       say(`credentials: REJECTED — ${error.message}`);
       return null;
     }
+    // A Factory task another member asked for, before they let the Factory
+    // use their account: the owner's saved voice is not theirs to use.
+    if (
+      error instanceof ApiError &&
+      error.code === "REQUESTER_ACCESS_REQUIRED"
+    ) {
+      say(
+        `note: ${error.message} Until then, name a stock voice, e.g. --voice kokoro:af_heart.`,
+      );
+      return null;
+    }
     const detail =
       error instanceof ApiError
         ? `${error.status} ${error.code}`
@@ -1683,16 +1723,20 @@ async function fetchMeSafe(auth, flags = {}) {
 
 /**
  * Where the account's settings are read from. A key reads /api/me, the
- * whole account snapshot. A Bisque node forwards the public API (/v1/…)
- * alone, so beside one the read is GET /v1/narration/voice: the `account`
+ * whole account snapshot, unless the run works on a Factory task: /api/me
+ * reads the key's own account whatever the task, and the task may be
+ * another member's, whose voice is theirs. A Bisque node forwards the
+ * public API (/v1/…) alone. So beside a node, or for a task, the read is
+ * GET /v1/narration/voice, which reads the account the task's publish
+ * lands in (functions/bisque `presentations/narration-voice.ts`): the `account`
  * and `settings` fields of /api/me that narration uses — the account voice,
  * the one channel's override and the selected clone's recording — and
  * nothing else, so the code below reads both the same way. The handle the
  * publish targets and a saved voice named with --voice clone-<id> go in the
  * query, so the server includes that channel's voice and that recording.
  */
-function accountReadTarget(auth, flags) {
-  if (!auth?.node) return "/api/me";
+export function accountReadTarget(auth, flags) {
+  if (!readsThroughPublicApi(auth)) return "/api/me";
   const query = new URLSearchParams();
   const handle = typeof flags?.handle === "string" ? flags.handle.trim() : "";
   if (handle) query.set("handle", handle);
@@ -1706,10 +1750,19 @@ function accountReadTarget(auth, flags) {
   return `/v1/narration/voice${q ? `?${q}` : ""}`;
 }
 
+/** Whether account reads go to /v1/narration/voice: through a node, or for
+ *  a Factory task (`accountReadTarget`). */
+function readsThroughPublicApi(auth) {
+  return (
+    Boolean(auth?.node) || Object.keys(deliveryHeader(auth ?? {})).length > 0
+  );
+}
+
 /** The recording a clone is made from: /api/voice-clone-reference by key,
- *  and the same payload at /v1/narration/voice/reference through a node. */
-function cloneReferenceTarget(auth, savedCloneId) {
-  const base = auth?.node
+ *  and the same payload at /v1/narration/voice/reference through a node or
+ *  for a Factory task. */
+export function cloneReferenceTarget(auth, savedCloneId) {
+  const base = readsThroughPublicApi(auth)
     ? "/v1/narration/voice/reference"
     : "/api/voice-clone-reference";
   return savedCloneId
@@ -2846,6 +2899,11 @@ async function cmdPublish(flags) {
   // Resolved from the presentation's own directory, so a repo that pins an
   // account in `.bisque.json` publishes to that account.
   const auth = requireAuth(flags, workDir);
+  // Company publish target: --org wins, else the .bisque.json pin.
+  const org = flags.org !== undefined ? flags.org || null : pinnedOrg(workDir);
+  // The task this publishes for, sent with every call below (deliveryHeader).
+  const delivery = publishDelivery(flags, auth, org);
+  auth.delivery = delivery;
   const audioDir = insideDir(
     workDir,
     flags["audio-dir"] ?? "audio",
@@ -3004,18 +3062,14 @@ async function cmdPublish(flags) {
     );
   }
 
-  // Company publish target: --org wins, else the .bisque.json pin. An org
-  // publish has no personal handle, and its natural visibility is "org"
-  // (members only) unless the caller says otherwise.
-  const org = flags.org !== undefined ? flags.org || null : pinnedOrg(workDir);
+  // An org publish has no personal handle, and its natural visibility is
+  // "org" (members only) unless the caller says otherwise.
   if (org && flags.handle) {
     fail(
       "--handle and --org are mutually exclusive — a company publish has no personal handle.",
     );
   }
   if (org) say(`org: publishing into ${org} on bisque.team`);
-
-  const delivery = publishDelivery(flags, auth, org);
 
   // Who made this. The agent names the model it is running as; the engine
   // that actually spoke is derived here rather than asked for, because the
@@ -4307,9 +4361,7 @@ export function publishDelivery(flags, auth, org, env = process.env) {
     if (named && org) fail("--delivery and --org are mutually exclusive.");
     return named;
   }
-  const environmentAccount =
-    (auth.node && !auth.nodeProfile) || auth.from === "environment";
-  return !org && environmentAccount
+  return !org && environmentAccount(auth)
     ? env.BISQUE_DELIVERY?.trim() || null
     : null;
 }

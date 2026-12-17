@@ -296,7 +296,12 @@ warnings it prints rather than hiding them.
 In a Bisque Factory job, `publish` files the presentation under the task's
 project by itself, from `$BISQUE_DELIVERY`, and prints the project it filed
 it under. A test under `--profile test` is never filed. `--delivery <task>`
-names a task by hand; `--delivery ""` sends none.
+names a task by hand; `--delivery ""` sends none. Every call names that task,
+so when another member of the Factory asked for it and has allowed the Factory
+to use their account, the presentation is published to their account in their
+voice. Until they allow it, a publish that would replace one of the Factory
+owner's presentations is refused with the link where they allow it, and the
+owner's saved voice can't be read, so name a stock voice with `--voice`.
 
 Pass `--voice` only when the user picked a voice in this conversation (step 1
 or by naming one). Otherwise leave it off: `publish` preflights the account, and

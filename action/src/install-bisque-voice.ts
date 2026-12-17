@@ -22,20 +22,20 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fail, run } from "./action-step.ts";
 
-export const VERSION = "0.1.44";
+export const VERSION = "0.1.45";
 
 /** SHA-256 of each release tarball, from that version's latest.json. */
 export const CHECKSUMS: Record<string, string> = {
   "aarch64-apple-darwin":
-    "2660df1843512147b075a3ff7ca3a683db7aaa9745deea1de01d23af6e32f6a9",
+    "70396e2b50e9d7e8250bec29a309fa8361b05ab7281bf3ac2d4df856849d1e98",
   "x86_64-apple-darwin":
-    "7e7143dee9c2f394ecc4dfa8cab8853d1581226408e45928c80edf17af2722d8",
+    "c08327bcc7999907149f3c34cfd1fd19261e29af1f260ae354f9e7c3d6ace99d",
   "x86_64-unknown-linux-gnu":
-    "9b78325ffc103d9b05a8b9cfa5d5ffd04f523dcd0db34dd32edde753e0951dc9",
+    "3121989c1f55bff619290c731be377f1c37902e4d9bb19c13abadc50260a58d7",
   "aarch64-unknown-linux-gnu":
-    "9e8306632cfcf099e0cec3bdc7b48f4685133321871e95a4e60e8b0f4ebfc0f1",
+    "dd0baaddad73d1bf4a648813bad8f815dc6a84be6165f4cdb3957444ec3d2744",
   "x86_64-pc-windows-msvc":
-    "79ec886608f6cf0e41f3ef6e81eee643b547dec0de66e82fff7a357e5cd65dc8",
+    "97718dcc4ff29fe592f9c85a634e6536b8afaeb445e3942ac6e7994c24ec1902",
 };
 
 /** The Rust target triple for a Node platform and architecture. */
