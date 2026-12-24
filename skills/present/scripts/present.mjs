@@ -3315,6 +3315,11 @@ async function cmdPublish(flags) {
       );
     }
     say(`slides are up: ${creation.webUrl}`);
+    // Pending, never "narrating": finding a voice engine does not show it can
+    // speak. Each slide says it is narrated once its audio is up.
+    if (needed.length > 0) {
+      say(`narration pending for ${needed.length} slide(s)`);
+    }
 
     const uploadFor = new Map(
       (creation.audioUploads ?? []).map((entry) => [entry.slideKey, entry]),
@@ -3329,9 +3334,6 @@ async function cmdPublish(flags) {
       await ensureCloneVoiceReady(bin, flags, auth, me);
       fs.mkdirSync(audioDir, { recursive: true });
     }
-    // Said once the voice can speak: a missing engine fails above, and the
-    // slides were never "narrating".
-    if (needed.length > 0) say(`narrating ${needed.length} slide(s)`);
 
     let progress = null;
     for (const slideKey of needed) {
