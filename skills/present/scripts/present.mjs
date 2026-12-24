@@ -12,7 +12,7 @@
  *   node present.mjs publish --html index.html [--voice kokoro:af_heart]
  *   node present.mjs publish --html index.html --keep-open [--presentation-id ID]
  *   node present.mjs resume  --presentation ID|WATCH_URL [--dir DIR]
- *   node present.mjs pull    --presentation ID|WATCH_URL [--dir DIR] [--profile NAME]
+ *   node present.mjs pull    --presentation ID|WATCH_URL [--version N] [--dir DIR] [--profile NAME]
   node present.mjs wait    --presentation ID --survey ID
  *   node present.mjs finish  --presentation ID
  *
@@ -3984,6 +3984,31 @@ export function pullWrites(dir, source, assets) {
  * find its presentation again.
  */
 export function presentationIdFromWatchUrl(target, userId) {
+  const slug = watchUrlSlug(target);
+  return slug === null ? null : defaultPresentationId(slug, userId);
+}
+
+/**
+ * The other id a watch URL can name. A title whose cut to 80 characters
+ * landed on a hyphen gets that hyphen trimmed from its slug, but the server
+ * hashes the segment from before the trim, which is the slug padded back to
+ * 80 with hyphens. Null when the slug is already 80 long, or `target` is not
+ * a watch URL.
+ */
+export function cutPresentationIdFromWatchUrl(target, userId) {
+  const slug = watchUrlSlug(target);
+  if (slug === null || slug.length >= 80) return null;
+  return defaultPresentationId(slug.padEnd(80, "-"), userId);
+}
+
+function defaultPresentationId(segment, userId) {
+  const hash = createHash("sha256")
+    .update(`${userId}:${segment}`)
+    .digest("hex");
+  return `${segment}-${hash.slice(0, 6)}`;
+}
+
+function watchUrlSlug(target) {
   if (typeof target !== "string" || !target.includes("/")) return null;
   let url;
   try {
@@ -3993,14 +4018,11 @@ export function presentationIdFromWatchUrl(target, userId) {
   }
   const [p, handle, slugSegment] = url.pathname.split("/").filter(Boolean);
   if (p !== "p" || !handle || !slugSegment) return null;
-  let slug;
   try {
-    slug = decodeURIComponent(slugSegment);
+    return decodeURIComponent(slugSegment);
   } catch {
     return null;
   }
-  const hash = createHash("sha256").update(`${userId}:${slug}`).digest("hex");
-  return `${slug}-${hash.slice(0, 6)}`;
 }
 
 /**
@@ -4030,18 +4052,31 @@ async function cmdResume(flags) {
   fs.mkdirSync(dir, { recursive: true });
   const auth = requireAuth(flags, dir);
   const fromUrl = presentationIdFromWatchUrl(target, auth.userId);
-  const presentationId = fromUrl ?? target;
+  let presentationId = fromUrl ?? target;
   if (fromUrl) say(`presentation: ${presentationId} (from ${target})`);
 
+  const get = (id) =>
+    api(`/v1/presentations/${encodeURIComponent(id)}`, {
+      method: "GET",
+      auth,
+    });
   let state;
   try {
-    state = await api(
-      `/v1/presentations/${encodeURIComponent(presentationId)}`,
-      {
-        method: "GET",
-        auth,
-      },
-    );
+    try {
+      state = await get(presentationId);
+    } catch (error) {
+      const cut = cutPresentationIdFromWatchUrl(target, auth.userId);
+      if (
+        !(error instanceof ApiError) ||
+        error.code !== "PRESENTATION_NOT_FOUND" ||
+        !cut
+      ) {
+        throw error;
+      }
+      presentationId = cut;
+      say(`presentation: ${presentationId} (from ${target})`);
+      state = await get(presentationId);
+    }
   } catch (error) {
     if (error instanceof ApiError && error.code === "NO_OPEN_CREATION") {
       fail(
@@ -4160,6 +4195,39 @@ export function republishCommand(source) {
 }
 
 /**
+ * The one version `pull` reads: `--version N`, else the `?v=N` a watch URL
+ * names (the link a version picker or a skill button hands out), else none,
+ * which is the current version. A flag and a link that disagree are refused
+ * rather than one quietly winning.
+ */
+export function pullVersionOf(flag, target) {
+  const parse = (value, from) => {
+    if (!/^[1-9][0-9]*$/.test(String(value))) {
+      fail(`${from} must be a version number (1, 2, 3, …), not ${value}.`);
+    }
+    return Number(value);
+  };
+  let fromUrl;
+  if (typeof target === "string" && target.includes("/")) {
+    try {
+      const url = new URL(
+        /^https?:\/\//i.test(target) ? target : `https://${target}`,
+      );
+      const v = url.searchParams.get("v");
+      if (v !== null) fromUrl = parse(v, "The watch URL's ?v=");
+    } catch {
+      // Not a URL: the server says so when it looks it up.
+    }
+  }
+  if (flag === undefined) return fromUrl;
+  const asked = parse(flag, "--version");
+  if (fromUrl !== undefined && fromUrl !== asked) {
+    fail(`--version ${asked} and the watch URL's ?v=${fromUrl} disagree.`);
+  }
+  return asked;
+}
+
+/**
  * `pull` — fetch a finished presentation's source to change it.
  *
  * Writes the HTML as published, `context.md` if there is one and every file
@@ -4170,10 +4238,16 @@ export function republishCommand(source) {
  * `--presentation` is the id or the watch URL. Unlike `resume`, a URL is looked
  * up rather than derived, so a presentation published with `--presentation-id`
  * is found too.
+ *
+ * `--version N`, or a watch URL's `?v=N`, reads that version exactly, even
+ * after the presentation is republished. A version the server no longer has
+ * is an error, never the current version in its place.
  */
 async function cmdPull(flags) {
-  const usage = "pull --presentation <id or watch URL> [--dir DIR]";
+  const usage =
+    "pull --presentation <id or watch URL> [--version N] [--dir DIR]";
   const target = requireIdFlag(flags.presentation, "presentation", usage);
+  const version = pullVersionOf(flags.version, target);
   const dir = path.resolve(typeof flags.dir === "string" ? flags.dir : ".");
   fs.mkdirSync(dir, { recursive: true });
   const auth = requireAuth(flags, dir);
@@ -4189,12 +4263,20 @@ async function cmdPull(flags) {
         ).presentationId
       : target;
     source = await api(
-      `/v1/presentations/${encodeURIComponent(presentationId)}/source`,
+      `/v1/presentations/${encodeURIComponent(presentationId)}/source` +
+        (version === undefined ? "" : `?version=${version}`),
       { method: "GET", auth },
     );
   } catch (error) {
     if (error instanceof ApiError && error.code === "ROUTE_NOT_FOUND") {
       fail("this server cannot read a presentation's source yet.");
+    }
+    if (
+      error instanceof ApiError &&
+      (error.code === "VERSION_NOT_FOUND" ||
+        error.code === "VERSION_UNAVAILABLE")
+    ) {
+      fail(`${error.message} Nothing was written.`);
     }
     if (error instanceof ApiError && error.status === 404) {
       fail(
@@ -4203,6 +4285,15 @@ async function cmdPull(flags) {
       );
     }
     throw error;
+  }
+
+  // A server that predates versioned reads ignores ?version= and answers
+  // the current version.
+  if (version !== undefined && source.version !== version) {
+    fail(
+      `asked for version ${version} and the server answered version ` +
+        `${source.version}: it cannot read one version yet. Nothing was written.`,
+    );
   }
 
   const assets = await Promise.all(
@@ -4561,7 +4652,9 @@ printing the id.
 
 pull fetches a finished presentation you may republish: index.html as
 published, context.md and assets/ into --dir, then the publish that puts an
-edit back at the same URL. It takes the id or the watch URL.
+edit back at the same URL. It takes the id or the watch URL. --version N (or
+a watch URL's ?v=N) reads that version exactly, even after a republish, and
+fails rather than read another.
 
 --best-effort is for a publish nobody can come back to fix, such as a CI
 job's last step. The problems plan reports are published as warnings, in the

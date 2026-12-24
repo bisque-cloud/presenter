@@ -417,7 +417,9 @@ node present.mjs pull --presentation https://bisque.today/p/<handle>/<slug> --di
 
 It takes the watch URL or the id, works only for an account that may republish
 the presentation, and writes `index.html` as published, `context.md` and
-`assets/` into that directory. It prints a `republish` command with the same
+`assets/` into that directory. `--version N`, or a watch URL ending in `?v=N`,
+reads that version exactly, even after a republish, and fails rather than read
+another. It prints a `republish` command with the same
 id, slug, visibility, voice and speed. Change what you were asked to change and
 nothing else, then run that command from the directory. The URL stays, the
 slides you left alone keep their audio, and the replaced version stays in the
