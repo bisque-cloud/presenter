@@ -108,7 +108,8 @@ jobs:
           prompt: |
             Use the present skill to explain ${{ needs.subject.outputs.task }}.
             Explain it to someone who uses ${{ github.repository }} and did
-            not write the change: what changes for them, and why.
+            not write the change: what changes for them, and why. Narrate it
+            with bisque-voice.
 
             If it is not worth a video (a dependency bump, formatting, a typo,
             a small fix), write nothing and stop. Otherwise write index.html,

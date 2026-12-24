@@ -75,7 +75,8 @@ jobs:
           prompt: |
             Use the present skill to explain pull request
             #${{ github.event.pull_request.number }} in ${{ github.repository }}
-            to a reviewer who did not write it. Read it with
+            to a reviewer who did not write it, narrated with bisque-voice.
+            Read it with
             `gh pr view ${{ github.event.pull_request.number }}` and
             `gh pr diff ${{ github.event.pull_request.number }}`.
 

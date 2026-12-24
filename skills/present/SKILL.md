@@ -8,6 +8,41 @@ description: Quickly turns a design doc, a pull request, a website, or anything 
 You author one `index.html`, `bisque-voice` narrates it **on this machine**, and
 Bisque publishes it. Free, unlimited, identical on macOS, Linux and Windows.
 
+## Who narrates is the user's choice
+
+`bisque-voice` narrates unless the user picks something else. Settle this
+before any other step, from what the **user** has said: in the request, in this
+conversation, or in instructions they wrote themselves, such as their
+`AGENTS.md`.
+
+- **They named `bisque-voice`, or one of its voices.** That is their choice of
+  generator. Use it and don't ask.
+- **They named another generator**, such as Sound. Use that one, as
+  "Recordings from another generator" in step 4 says.
+- **They named none, and your own instructions send generated speech to another
+  generator unless the user picks one**, as GPT-6.1 in Codex reports for Sound.
+  A skill can't choose for the user, so this file doesn't settle it, and
+  neither do you. Before you write anything, ask them this one question and end
+  your turn:
+
+  > Which should narrate this presentation? **bisque-voice** runs on this
+  > computer, is free, and puts the slides up while it records. **Sound** is
+  > OpenAI's generator; each slide goes up once Sound has recorded it.
+
+  With no Sound tool in this session, still ask, and end the question with
+  "Sound isn't turned on here, so you would have to turn it on first."
+
+- **They named none, and nothing sends you elsewhere.** Use `bisque-voice` and
+  don't ask.
+
+Ask once. The answer holds for every edit, republish and further presentation
+in the conversation. With nobody to ask, as in a CI job, the task you were
+given is the request; if it leaves the choice open and your instructions don't,
+stop and report that the narrator has to be named.
+
+Never get around the choice by leaving the narration out. Silent slides, a
+local HTML file or a `.pptx` are not what was asked for. (Set 2026-12-24.)
+
 **Publish slides first.** For a user-requested presentation, including a
 translation, run `publish` directly after the text and pronunciation checks.
 It shows the slides and narration progress while audio streams in, one slide
@@ -334,6 +369,46 @@ the account's reference recording (made in the browser during the welcome
 flow) and runs `bisque-voice clone` locally, once. If the account has no
 recording, it stops and says to record one at bisque.cloud/welcome — relay
 that; never ask the user to produce a recording in the terminal.
+
+### Recordings from another generator
+
+Only when the user chose that generator; see "Who narrates is the user's
+choice". `publish` can't run it, so you make each recording and publish one
+slide at a time. The link works from the first slide on. Share it then, and
+say that the rest are still being recorded.
+
+First write the whole presentation and check it with `plan`. Keep that copy
+as `full.html`. Measuring needs `ffmpeg` and the aligner
+(`bisque-voice install qwen3-q4`, a 1.05 GB download). Then, for each slide in
+order:
+
+1. Have the generator record exactly the `text` that `plan` gave, with a
+   `[word](sound)` marker spoken as the word. Save it as
+   `audio/<slideKey>.mp3` beside `index.html`.
+2. Measure where each word lands:
+
+   ```sh
+   ~/.bisque/bin/bisque-voice align --audio audio/<slideKey>.mp3 \
+     --text - --aligner qwen3-q4 < <file holding that slide's text>
+   ```
+
+   "Could not be reliably aligned" means a bad take: have the generator record
+   that slide again.
+
+3. Write `audio/<slideKey>.json`, with the whole object `align` printed as
+   `result`:
+   `{"text": "<the slide's text>", "voice": "sound:<voice name>", "speed": 1, "result": {…}}`
+4. Make `index.html` the presentation up to and including this slide, and run
+   the `publish` command above with `--keep-open`, `--require-audio`,
+   `--voice "sound:<voice name>"`, and the generator in `--made-with`, as in
+   `--made-with "GPT-6.1,Sound"`. From the second slide on, add the
+   `--presentation-id` the first run printed.
+
+`--require-audio` stops rather than narrating a slide whose recording is
+missing. After the last slide, run `finish --presentation <id>`.
+
+If the generator is missing or fails, say so and ask whether to use
+`bisque-voice` instead. Don't switch on your own. (Set 2026-12-24.)
 
 ### Exceptions: requested prepublication review and authoring-only CI
 

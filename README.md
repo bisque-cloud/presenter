@@ -4,7 +4,7 @@ Your agents worked overnight, and you woke up with a bunch of PRs to review. Wit
 
 It's not just for PRs though, let them explain your *release notes* to your users. Actually, they can explain anything and can be used for agent-to-human or human-to-agent-to-human communication. 
 
-It stacks on top of other skills like `/present /cso` which will **run the security audit from gbrain and then present the results**.
+It stacks on top of other skills like `/present /cso, narrated with bisque-voice` which will **run the security audit from gbrain and then present the results**.
 
 Your presentations live on [bisque.cloud](https://bisque.cloud) and can easily be shared.
 
@@ -39,7 +39,8 @@ plugin, VS Code and Cursor are further down under [Install](#install).
 
 Ask, in any of the three CLIs:
 
-> Give me a two-minute briefing on what changed in this pull request.
+> Give me a two-minute briefing on what changed in this pull request, narrated
+> with bisque-voice.
 
 The agent writes an `index.html` — one `<section>` per slide, the narration
 for each slide in an `<aside class="notes">` — synthesizes the speech on your
@@ -257,8 +258,9 @@ jobs:
           claude_args: >-
             --allowedTools "Skill,Write(./.explainer/**),Edit(./.explainer/**),Bash(gh pr view:*),Bash(gh pr diff:*),Bash(node ${{ runner.temp }}/presenter/skills/present/scripts/present.mjs doctor:*),Bash(node ${{ runner.temp }}/presenter/skills/present/scripts/present.mjs spec:*),Bash(node ${{ runner.temp }}/presenter/skills/present/scripts/present.mjs plan:*),Bash(node ${{ runner.temp }}/presenter/skills/present/scripts/present.mjs pronunciation-report:*),Bash(node ${{ runner.temp }}/presenter/skills/present/scripts/present.mjs narrate:*)"
           prompt: |
-            Use the present skill to explain this pull request. Run its script
-            as node ${{ runner.temp }}/presenter/skills/present/scripts/present.mjs.
+            Use the present skill to explain this pull request, narrated with
+            bisque-voice. Run its script as
+            node ${{ runner.temp }}/presenter/skills/present/scripts/present.mjs.
             Write it to .explainer/ and run every step up to, not including,
             publish, ending with `narrate --voice kokoro:af_heart`.
       - id: check
