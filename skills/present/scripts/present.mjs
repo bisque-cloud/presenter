@@ -2992,6 +2992,17 @@ async function cmdPublish(flags) {
     return all.length > 0 ? { warnings: all } : {};
   };
   const plan = narrationPlan(indexHtml);
+  // A presentation is narrated. The server refuses one with no narration on
+  // any slide (NO_NARRATION); stop here first, whatever --best-effort says,
+  // so nothing is created or uploaded for a presentation that cannot play.
+  if (plan.length === 0) {
+    fail(
+      'No slide has narration — every <aside class="notes"> is empty or ' +
+        "missing. A presentation is always narrated: write each slide's " +
+        "narration in its notes. When narration cannot be made, say so " +
+        "instead of publishing.",
+    );
+  }
   // The audio already on disk for a slide's current text, voice and speed:
   // what an earlier publish, or `narrate`, made here.
   const localAudio = (slideKey) => {
@@ -3303,11 +3314,7 @@ async function cmdPublish(flags) {
           : `delivered for task ${creation.delivery.work_id}; the task has no project`,
       );
     }
-    say(
-      needed.length > 0
-        ? `slides are up — narrating ${needed.length} of them: ${creation.webUrl}`
-        : `slides are up: ${creation.webUrl}`,
-    );
+    say(`slides are up: ${creation.webUrl}`);
 
     const uploadFor = new Map(
       (creation.audioUploads ?? []).map((entry) => [entry.slideKey, entry]),
@@ -3322,6 +3329,9 @@ async function cmdPublish(flags) {
       await ensureCloneVoiceReady(bin, flags, auth, me);
       fs.mkdirSync(audioDir, { recursive: true });
     }
+    // Said once the voice can speak: a missing engine fails above, and the
+    // slides were never "narrating".
+    if (needed.length > 0) say(`narrating ${needed.length} slide(s)`);
 
     let progress = null;
     for (const slideKey of needed) {

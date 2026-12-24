@@ -627,8 +627,8 @@ export class Bisque {
 
     /**
      * Finish the creation: this is the moment it claims a version number and
-     * stops being a work in progress. Slides still without audio stay silent
-     * and are named in `silentSlides`.
+     * stops being a work in progress. It is refused with
+     * `NARRATION_INCOMPLETE` while any narrated slide has no audio yet.
      */
     finalize: async (
       presentationId: string,
