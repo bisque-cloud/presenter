@@ -8,12 +8,14 @@
  *
  *   node present.mjs doctor
  *   node present.mjs login   [--profile NAME]
+ *   node present.mjs install-voice
  *   node present.mjs plan    --html index.html
  *   node present.mjs publish --html index.html [--voice kokoro:af_heart]
+ *   node present.mjs publish --html index.html --dry-run
  *   node present.mjs publish --html index.html --keep-open [--presentation-id ID]
  *   node present.mjs resume  --presentation ID|WATCH_URL [--dir DIR]
  *   node present.mjs pull    --presentation ID|WATCH_URL [--version N] [--dir DIR] [--profile NAME]
-  node present.mjs wait    --presentation ID --survey ID
+ *   node present.mjs wait    --presentation ID --survey ID
  *   node present.mjs finish  --presentation ID
  *
  * `publish` opens the slides first at POST /v1/presentations and prints the
@@ -34,12 +36,13 @@
  */
 
 import { spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { VOICE_PIN } from "./bisque-voice-pin.mjs";
 
 const BASE = (process.env.BISQUE_BASE_URL || "https://bisque.cloud").replace(
   /\/+$/,
@@ -891,11 +894,170 @@ function requireTts() {
         ? "%USERPROFILE%\\.bisque\\bin\\bisque-voice.exe"
         : "~/.bisque/bin/bisque-voice") +
       ").\n" +
-      "Install it, then re-run:\n" +
-      (process.platform === "win32"
-        ? "  irm https://download.bisque.today/bisque-voice/install.ps1 | iex"
-        : "  curl -fsSL https://download.bisque.today/bisque-voice/install.sh | sh"),
+      "Install it, then re-run:\n  node present.mjs install-voice",
   );
+}
+
+const VOICE_RELEASES =
+  "https://github.com/bisque-cloud/bisque-voice/releases/download";
+
+/** The Apple Developer team that signs bisque-voice for macOS. */
+const VOICE_TEAM_ID = "UG9Z22779U";
+
+/** The release archive for a Node platform and architecture. */
+export function voiceTriple(platform = process.platform, arch = process.arch) {
+  const triples = {
+    "darwin/arm64": "aarch64-apple-darwin",
+    "darwin/x64": "x86_64-apple-darwin",
+    "linux/x64": "x86_64-unknown-linux-gnu",
+    "linux/arm64": "aarch64-unknown-linux-gnu",
+    "win32/x64": "x86_64-pc-windows-msvc",
+    // Windows on ARM runs the x64 build under its own emulation.
+    "win32/arm64": "x86_64-pc-windows-msvc",
+  };
+  const triple = triples[`${platform}/${arch}`];
+  if (!triple) {
+    throw new Error(
+      `bisque-voice has no build for ${platform}/${arch}. It ships ` +
+        `${[...new Set(Object.values(triples))].join(", ")}.`,
+    );
+  }
+  return triple;
+}
+
+/** An x64 Node on an Apple Silicon Mac reports x64; the arm64 build is the
+ *  one that belongs there. */
+function thisVoiceTriple() {
+  if (process.platform === "darwin" && process.arch === "x64") {
+    const res = spawnSync("sysctl", ["-n", "sysctl.proc_translated"], {
+      encoding: "utf8",
+    });
+    if (res.stdout?.trim() === "1") return voiceTriple("darwin", "arm64");
+  }
+  return voiceTriple();
+}
+
+/** Whether version `a` is `b` or newer; both are plain x.y.z. */
+export function versionAtLeast(a, b) {
+  const [x, y] = [a, b].map((v) => v.split(".").map(Number));
+  for (let i = 0; i < 3; i += 1) {
+    if (x[i] !== y[i]) return x[i] > y[i];
+  }
+  return true;
+}
+
+/** Apple's signature on a macOS binary, checked against Bisque's team. */
+function checkAppleSignature(file) {
+  const run = (args) => spawnSync("codesign", args, { encoding: "utf8" });
+  const verified = run(["--verify", "--strict", file]);
+  if (verified.error) {
+    throw new Error(
+      "codesign is missing, so Apple's signature can't be checked. Run " +
+        "xcode-select --install, then try again.",
+    );
+  }
+  if (verified.status !== 0) {
+    throw new Error("Apple's signature on the download is missing or broken.");
+  }
+  const team = /^TeamIdentifier=(.*)$/m.exec(
+    run(["-dv", "--verbose=4", file]).stderr ?? "",
+  )?.[1];
+  if (team !== VOICE_TEAM_ID) {
+    throw new Error(
+      `the download is signed by ${team && team !== "not set" ? `team ${team}` : "nobody"}, not by Bisque (${VOICE_TEAM_ID}).`,
+    );
+  }
+}
+
+/**
+ * Download one bisque-voice release, check it, and put it in `binDir`.
+ * Throws, having changed nothing there, unless the archive's SHA-256 is the
+ * pinned one and, on a Mac, Apple's signature names Bisque.
+ */
+export async function installVoice({
+  binDir,
+  triple = thisVoiceTriple(),
+  pin = VOICE_PIN,
+  releases = VOICE_RELEASES,
+}) {
+  const expected = pin.checksums[triple];
+  if (!expected) throw new Error(`no checksum is pinned for ${triple}.`);
+  const url = `${releases}/v${pin.version}/bisque-voice-${triple}.tar.gz`;
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`${url} answered HTTP ${res.status}.`);
+  const archive = Buffer.from(await res.arrayBuffer());
+  const got = createHash("sha256").update(archive).digest("hex");
+  if (got !== expected) {
+    throw new Error(
+      `${url} is not the file this skill pins (expected SHA-256 ${expected}, ` +
+        `got ${got}).`,
+    );
+  }
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "bisque-voice-"));
+  try {
+    const files = path.join(tmp, "files");
+    fs.mkdirSync(files);
+    fs.writeFileSync(path.join(tmp, "voice.tar.gz"), archive);
+    // Relative names: GNU tar on Windows reads the C: of a full path as a host.
+    const tar = spawnSync("tar", ["-xzf", "voice.tar.gz", "-C", "files"], {
+      cwd: tmp,
+      encoding: "utf8",
+    });
+    if (tar.error || tar.status !== 0) {
+      throw new Error(
+        `tar could not unpack it: ${tar.error?.message ?? tar.stderr.trim()}`,
+      );
+    }
+    const name = triple.includes("windows")
+      ? "bisque-voice.exe"
+      : "bisque-voice";
+    if (triple.endsWith("apple-darwin")) {
+      checkAppleSignature(path.join(files, name));
+    }
+    // Every member: the .exe loads its DLLs from its own folder. Each is
+    // renamed into place rather than written over, because a narration may be
+    // running from the old file, and macOS kills a binary rewritten in place.
+    fs.mkdirSync(binDir, { recursive: true });
+    for (const member of fs.readdirSync(files)) {
+      const fresh = path.join(binDir, `.${member}.new`);
+      fs.copyFileSync(path.join(files, member), fresh);
+      fs.chmodSync(fresh, 0o755);
+      fs.renameSync(fresh, path.join(binDir, member));
+    }
+    return path.join(binDir, name);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+/** `install-voice`: put the pinned bisque-voice in ~/.bisque/bin. A copy
+ *  that is already as new stays, and so do the speech models. */
+async function cmdInstallVoice() {
+  const binDir = path.join(os.homedir(), ".bisque", "bin");
+  const bin = path.join(
+    binDir,
+    process.platform === "win32" ? "bisque-voice.exe" : "bisque-voice",
+  );
+  if (fs.existsSync(bin)) {
+    const res = spawnSync(bin, ["--version"], { encoding: "utf8" });
+    const have = /(\d+\.\d+\.\d+)/.exec(res.stdout ?? "")?.[1];
+    if (have && versionAtLeast(have, VOICE_PIN.version)) {
+      say(`bisque-voice ${have} is already installed: ${bin}`);
+      return;
+    }
+  }
+  say(`downloading bisque-voice ${VOICE_PIN.version} from ${VOICE_RELEASES}…`);
+  try {
+    await installVoice({ binDir });
+  } catch (error) {
+    fail(`bisque-voice was not installed: ${error?.message ?? error}`);
+  }
+  say(
+    "verified: SHA-256 matches this skill's pin" +
+      (process.platform === "darwin" ? ", signed by Bisque" : ""),
+  );
+  say(`installed: ${bin}`);
 }
 
 function runTts(bin, args, { input } = {}) {
@@ -1058,8 +1220,7 @@ function ensureAlignerInstalled(bin, flags) {
   } catch {
     say(
       "note: this bisque-voice has no aligner support — narration sync may " +
-        "drift on Studio engines. Update it: " +
-        "curl -fsSL https://download.bisque.today/bisque-voice/install.sh | sh",
+        "drift on Studio engines. Update it: node present.mjs install-voice",
     );
     return;
   }
@@ -1272,11 +1433,72 @@ async function ensureCloneVoiceReady(bin, flags, auth, me) {
 
 const CONFIG_PATH = path.join(os.homedir(), ".bisque", "config.json");
 
+/**
+ * The saved accounts, or null when nothing has been saved. A file that is
+ * there and can't be read is an error, never "no accounts": `login` once took
+ * a typo in it for an empty file and wrote over every other account.
+ */
 function readConfig() {
+  let text;
   try {
-    return JSON.parse(fs.readFileSync(CONFIG_PATH, "utf8"));
+    text = fs.readFileSync(CONFIG_PATH, "utf8");
+  } catch (error) {
+    if (error?.code === "ENOENT") return null;
+    throw new ConfigError(error?.message ?? String(error));
+  }
+  let config;
+  try {
+    config = JSON.parse(text);
   } catch {
-    return null;
+    // Not the parser's own message: Node quotes the text around the mistake,
+    // and that text can be a key.
+    throw new ConfigError("it is not valid JSON");
+  }
+  const isObject = (value) =>
+    typeof value === "object" && value !== null && !Array.isArray(value);
+  if (
+    !isObject(config) ||
+    (config.profiles !== undefined && !isObject(config.profiles))
+  ) {
+    throw new ConfigError("it does not hold a list of accounts");
+  }
+  return config;
+}
+
+class ConfigError extends Error {
+  constructor(why) {
+    super(
+      `${CONFIG_PATH} can't be read: ${why}. It holds your saved Bisque ` +
+        `accounts, so nothing was changed. Fix it, or move it aside and sign ` +
+        `in again.`,
+    );
+  }
+}
+
+/**
+ * Replace the config in one step: a complete new file beside it, renamed over
+ * it, so a run that stops halfway leaves the old one whole. Owner-only,
+ * whatever the old file allowed, because it holds API keys. A config that is
+ * a symlink stays one, and the file it points at is replaced.
+ */
+function writeConfig(config) {
+  fs.mkdirSync(path.dirname(CONFIG_PATH), { recursive: true, mode: 0o700 });
+  let target = CONFIG_PATH;
+  try {
+    target = fs.realpathSync(CONFIG_PATH);
+  } catch {
+    /* no file yet */
+  }
+  const fresh = `${target}.${randomBytes(6).toString("hex")}.tmp`;
+  try {
+    fs.writeFileSync(fresh, JSON.stringify(config, null, 2) + "\n", {
+      mode: 0o600,
+      flag: "wx",
+    });
+    fs.renameSync(fresh, target);
+  } catch (error) {
+    fs.rmSync(fresh, { force: true });
+    throw error;
   }
 }
 
@@ -1402,15 +1624,21 @@ export function resolveAuth({ profile, cwd = process.cwd() } = {}) {
       from: "environment (GitHub Actions OIDC)",
     };
   }
-  const profiles = readConfig()?.profiles ?? {};
+  let profiles;
+  try {
+    profiles = readConfig()?.profiles ?? {};
+  } catch (error) {
+    if (!(error instanceof ConfigError)) throw error;
+    return { error: error.message, unreadable: true };
+  }
   const usable = Object.entries(profiles)
-    .filter(([, p]) => p?.apiKey && p?.userId)
+    .filter(([, p]) => profileKey(p) && p?.userId)
     .map(([name]) => name);
   const asked = profile ?? process.env.BISQUE_PROFILE ?? pinnedProfile(cwd);
   const pick = (name, why) =>
     usable.includes(name)
       ? {
-          apiKey: profiles[name].apiKey,
+          apiKey: profileKey(profiles[name]),
           userId: profiles[name].userId,
           profile: name,
           from: why,
@@ -1442,6 +1670,12 @@ export function resolveAuth({ profile, cwd = process.cwd() } = {}) {
   const outOfReach = Object.keys(profiles).filter((n) => profiles[n]?.userId);
   if (outOfReach.length === 1) return { error: keyOutOfReach(outOfReach[0]) };
   return null;
+}
+
+/** The key this script uses from a saved profile: the publish-only one
+ *  `login` below saved, else the account's full key. */
+function profileKey(profile) {
+  return profile?.publishKey ?? profile?.apiKey;
 }
 
 /**
@@ -2218,12 +2452,9 @@ async function cmdDoctor(flags) {
           : "~/.bisque/bin/bisque-voice") +
         ")",
     );
-    say(
-      process.platform === "win32"
-        ? "  install: irm https://download.bisque.today/bisque-voice/install.ps1 | iex"
-        : "  install: curl -fsSL https://download.bisque.today/bisque-voice/install.sh | sh",
-    );
+    say("  install: node present.mjs install-voice");
   }
+  sayStudioSize();
   const auth = resolveAuth({
     profile: typeof flags.profile === "string" ? flags.profile : undefined,
   });
@@ -2231,7 +2462,7 @@ async function cmdDoctor(flags) {
     auth?.apiKey || auth?.node
       ? `credentials: ${auth.userId} (${auth.from})`
       : auth?.error
-        ? `credentials: AMBIGUOUS — ${auth.error}`
+        ? `credentials: ${auth.unreadable ? "UNREADABLE" : "AMBIGUOUS"} — ${auth.error}`
         : insideClaudeCodeAction()
           ? // `login` cannot work here and `publish` is another job's, so
             // sending the agent to sign in would only stall the run.
@@ -2325,7 +2556,7 @@ async function cmdDoctor(flags) {
  * engines, so it is the number an engine-size recommendation needs. Node 18.15+
  * has fs.statfsSync everywhere; older Nodes fall back to `df -kP` (POSIX, so
  * no line wrapping) or PowerShell/wmic on Windows. Returns null when nothing
- * works — the field is then simply omitted.
+ * works.
  */
 function freeDiskBytesForHome() {
   const home = os.homedir();
@@ -2384,33 +2615,32 @@ function freeDiskBytesForHome() {
       }
     }
   } catch {
-    /* unmeasurable — omit the field */
+    /* unmeasurable */
   }
   return null;
 }
 
 /**
- * What this machine is, so the welcome flow on bisque.cloud can recommend an
- * engine size for it. Best-effort by contract: login must NEVER fail over a
- * profile, so any error degrades to omitting fields (or the whole object).
+ * Which size of the Studio voices suits a computer: Large only with more than
+ * 20 GiB free and at least 16 GiB of memory, else Medium. Null when either is
+ * unknown. The figures are read and used here, and never sent.
  */
-function gatherMachineProfile() {
-  try {
-    const profile = {
-      platform: process.platform,
-      arch: process.arch,
-      memoryBytes: os.totalmem(),
-    };
-    const freeDiskBytes = freeDiskBytesForHome();
-    // Whole gigabytes only — the size recommendation needs no more, and the
-    // exact byte count never needs to leave this machine.
-    if (freeDiskBytes !== null) {
-      profile.freeDiskBytes = Math.round(freeDiskBytes / 1e9) * 1e9;
-    }
-    return profile;
-  } catch {
-    return undefined;
-  }
+export function studioSizeFor(memoryBytes, freeDiskBytes) {
+  if (!memoryBytes || freeDiskBytes === null) return null;
+  const GiB = 1024 ** 3;
+  return freeDiskBytes > 20 * GiB && memoryBytes >= 16 * GiB
+    ? "large"
+    : "medium";
+}
+
+function sayStudioSize() {
+  const size = studioSizeFor(os.totalmem(), freeDiskBytesForHome());
+  if (!size) return;
+  const suffix = size === "large" ? "17b" : "06b";
+  say(
+    `studio voice: ${size} suits this computer's memory and free disk ` +
+      `(qwen3-voices-${suffix}, or qwen3-clone-${suffix} for your own voice)`,
+  );
 }
 
 /**
@@ -2429,6 +2659,67 @@ export function loginProfileName(profiles, userId, asked) {
   return same[0] ?? "present";
 }
 
+/**
+ * Put an approved sign-in into the config and return the profile it went to,
+ * or an error when that would lose a key.
+ *
+ * `login` asks for a key that can only publish. It goes in `publishKey`, and
+ * also in `apiKey`, where every other tool looks, unless a full key is there:
+ * that one opens connected tools too, and a narrower key never replaces it.
+ * An `apiKey` different from `publishKey` is a full one. A server from before
+ * publish-only keys answers without that scope, and its key is a full one.
+ * A full key in `revokedKeys` no longer opens anything, so it is replaced.
+ */
+export function saveSignIn(config, poll, asked, revokedKeys = []) {
+  config.profiles = config.profiles ?? {};
+  const name = loginProfileName(config.profiles, poll.userId, asked);
+  let previous = config.profiles[name] ?? {};
+  const holdsFullKey =
+    previous.apiKey !== undefined &&
+    previous.apiKey !== previous.publishKey &&
+    !revokedKeys.includes(previous.apiKey);
+  const publishOnly = poll.scopes?.includes("publish") === true;
+  if (previous.userId !== undefined && previous.userId !== poll.userId) {
+    if (publishOnly && holdsFullKey) {
+      return {
+        error:
+          `Profile ${JSON.stringify(name)} holds another account's full key, ` +
+          `so it was left alone and this sign-in was not saved. Run login ` +
+          `again with a different --profile name.`,
+      };
+    }
+    previous = {};
+  }
+  const { publishKey: _replaced, ...kept } = previous;
+  // An account with no key in the file has it in the macOS keychain, where
+  // the `bisque` command finds it as long as nothing here stands in for it.
+  const inKeychain =
+    previous.userId !== undefined && previous.apiKey === undefined;
+  config.profiles[name] = {
+    ...kept,
+    userId: poll.userId,
+    ...(publishOnly
+      ? {
+          publishKey: poll.apiKey,
+          ...(holdsFullKey || inKeychain ? {} : { apiKey: poll.apiKey }),
+        }
+      : { apiKey: poll.apiKey }),
+    ...(poll.email ? { email: poll.email } : {}),
+  };
+  return { name, publishOnly };
+}
+
+/** Whether Bisque answers that a saved key was revoked or replaced. Any other
+ *  answer, or none, leaves the key alone. */
+async function isRevoked(key, userId) {
+  try {
+    await api("/api/me", { method: "GET", auth: { apiKey: key, userId } });
+    return false;
+  } catch (error) {
+    return error instanceof ApiError && error.status === 401;
+  }
+}
+
 async function cmdLogin(flags = {}) {
   // Sign-in writes to a named profile so a second account can be added without
   // displacing the first. Everything that READS credentials already honours
@@ -2436,15 +2727,24 @@ async function cmdLogin(flags = {}) {
   // profile it had no way to create.
   const asked =
     typeof flags.profile === "string" && flags.profile ? flags.profile : null;
-  const machineProfile = gatherMachineProfile();
+  // Before the person approves anything: a config that can't be read could
+  // not take the key.
+  readConfig();
   const start = await api("/api/create-cli-session", {
-    body: {
-      name: `${os.hostname()} (/present)`,
-      ...(machineProfile ? { machineProfile } : {}),
-    },
+    body: { scopes: ["publish"] },
   });
+  // The computer's name labels the key. It goes after the #, which a browser
+  // keeps to itself: the page shows it in a box, and Bisque gets what is left
+  // there when the person authorizes.
+  const link =
+    `${start.browserUrl}#name=${encodeURIComponent(os.hostname())}` +
+    `&from=%2Fpresent`;
   say("Open this URL and approve the sign-in:");
-  say(`  ${start.browserUrl}`);
+  say(`  ${link}`);
+  say(
+    "The page shows this computer's name, which you can change before it is " +
+      "sent to Bisque.",
+  );
   say(`Pairing code: ${start.pairingCode}`);
   const deadline = Date.now() + 5 * 60 * 1000;
   for (;;) {
@@ -2467,27 +2767,20 @@ async function cmdLogin(flags = {}) {
     if (poll.status === "pending") continue;
     if (poll.status !== "approved") fail(`Sign-in ${poll.status}.`);
     const config = readConfig() ?? {};
-    config.profiles = config.profiles ?? {};
-    const profileName = loginProfileName(config.profiles, poll.userId, asked);
-    config.profiles[profileName] = {
-      ...(config.profiles[profileName] ?? {}),
-      userId: poll.userId,
-      apiKey: poll.apiKey,
-      ...(poll.email ? { email: poll.email } : {}),
-    };
-    fs.mkdirSync(path.dirname(CONFIG_PATH), { recursive: true, mode: 0o700 });
-    fs.writeFileSync(CONFIG_PATH, JSON.stringify(config, null, 2) + "\n", {
-      mode: 0o600,
-    });
-    // `mode` above applies only when writeFileSync CREATES the file. The
-    // `bisque` CLI usually creates this config first, at 0644, so on most
-    // machines the file already exists and that mode is silently ignored —
-    // which leaves an API key readable by every account on the box. chmod
-    // unconditionally, on every login, so an already-loose file gets fixed
-    // rather than inherited.
-    fs.chmodSync(CONFIG_PATH, 0o600);
+    const old =
+      config.profiles?.[loginProfileName(config.profiles, poll.userId, asked)];
+    const revoked =
+      old?.apiKey && (await isRevoked(old.apiKey, old.userId))
+        ? [old.apiKey]
+        : [];
+    const saved = saveSignIn(config, poll, asked, revoked);
+    if (saved.error) fail(saved.error);
+    writeConfig(config);
     say(
-      `Signed in as ${poll.email ?? poll.userId}; saved to ${CONFIG_PATH} (profile "${profileName}").`,
+      `Signed in as ${poll.email ?? poll.userId}; saved to ${CONFIG_PATH} (profile "${saved.name}").` +
+        (saved.publishOnly
+          ? " This key can publish and change presentations and Documents, and nothing else."
+          : ""),
     );
     return;
   }
@@ -2550,10 +2843,7 @@ function cmdPronunciationReport(flags) {
       if (/unrecognized subcommand|unexpected argument/i.test(res.stderr)) {
         fail(
           "this bisque-voice has no pronunciation-report subcommand — " +
-            "update it first:\n" +
-            (process.platform === "win32"
-              ? "  irm https://download.bisque.today/bisque-voice/install.ps1 | iex"
-              : "  curl -fsSL https://download.bisque.today/bisque-voice/install.sh | sh"),
+            "update it first:\n  node present.mjs install-voice",
         );
       }
       fail(
@@ -2892,10 +3182,99 @@ export function serverVoiceId(voice) {
   return undefined;
 }
 
+/** The account a publish lands in, as far as it is known without asking. */
+function accountLine(auth, me, flags, org) {
+  if (org) return `organization ${org}, on bisque.team`;
+  if (auth?.githubOidc) {
+    return `repository ${process.env.GITHUB_REPOSITORY ?? "of this job"}, by its GitHub identity`;
+  }
+  if (!auth || auth.error) return auth?.error ?? "none; run login first";
+  const handle = publishHandle(flags, me);
+  const who = me?.account?.email ?? me?.account?.userId ?? auth.userId;
+  return `${handle ? `@${handle}, ` : ""}${who} (${auth.from})`;
+}
+
+/** Who can open a presentation at each visibility. */
+const VISIBILITY_MEANS = {
+  private: "only you",
+  unlisted: "anyone with the link",
+  public: "anyone, and it is listed on the channel",
+  org: "members of the organization",
+};
+
+/**
+ * Print what a publish is about to do, before it uploads anything: the
+ * account, who will be able to open it, and every file by name. `publish`
+ * sends nothing from the folder that isn't in this list.
+ */
+function sayWhatPublishes(preview) {
+  say(`account    : ${preview.account}`);
+  say(`visibility : ${preview.visibilityLine}`);
+  say(`files      : ${preview.files.length}`);
+  for (const file of preview.files) say(`  ${file}`);
+  say(`narration  : ${preview.narration}`);
+}
+
 async function cmdPublish(flags) {
   const htmlPath = path.resolve(flags.html ?? "index.html");
   const indexHtml = fs.readFileSync(htmlPath, "utf8");
   const workDir = path.dirname(htmlPath);
+  // Everything a publish reads from the folder, and who will be able to open
+  // it. An append to a live presentation keeps the visibility it was opened
+  // with unless one is named.
+  const publishPreview = (account, org) => {
+    const named = ["context", "design", "description"]
+      .filter((flag) => typeof flags[flag] === "string" && flags[flag])
+      .map((flag) => {
+        const file = insideDir(workDir, flags[flag], `--${flag}`);
+        readNamedFile(file, `--${flag}`);
+        return path.relative(fs.realpathSync(workDir), fs.realpathSync(file));
+      });
+    const visibility = flags.visibility ?? (org ? "org" : "unlisted");
+    const means = VISIBILITY_MEANS[visibility];
+    const slides = narrationPlan(indexHtml).length;
+    return {
+      account,
+      visibility,
+      visibilityLine:
+        flags["keep-open"] && flags["presentation-id"] && !flags.visibility
+          ? "unchanged if this presentation is open, else unlisted " +
+            "(anyone with the link)"
+          : `${visibility}${means ? ` (${means})` : ""}`,
+      files: [
+        path.basename(htmlPath),
+        ...named,
+        ...collectAssets(workDir).map((asset) => asset.path),
+      ],
+      narration: `one recording and its word timings for each of ${slides} narrated slide(s)`,
+    };
+  };
+  // --dry-run stops here, before any call, so a CI job can check a folder it
+  // was handed with no account and nothing sent.
+  if (flags["dry-run"]) {
+    const auth = resolveAuth({
+      profile: typeof flags.profile === "string" ? flags.profile : undefined,
+      cwd: workDir,
+    });
+    const org =
+      flags.org !== undefined ? flags.org || null : pinnedOrg(workDir);
+    const preview = publishPreview(accountLine(auth, null, flags, org), org);
+    sayWhatPublishes(preview);
+    say("dry run: nothing was sent.");
+    process.stdout.write(
+      JSON.stringify(
+        {
+          dryRun: true,
+          account: preview.account,
+          visibility: preview.visibility,
+          files: preview.files,
+        },
+        null,
+        2,
+      ) + "\n",
+    );
+    return;
+  }
   // Resolved from the presentation's own directory, so a repo that pins an
   // account in `.bisque.json` publishes to that account.
   const auth = requireAuth(flags, workDir);
@@ -3066,12 +3445,6 @@ async function cmdPublish(flags) {
   }
 
   const assets = collectAssets(workDir);
-  if (assets.length > 0) {
-    say(
-      `assets: ${assets.length} file(s) under assets/ will publish with the ` +
-        `presentation.`,
-    );
-  }
 
   // An org publish has no personal handle, and its natural visibility is
   // "org" (members only) unless the caller says otherwise.
@@ -3135,6 +3508,8 @@ async function cmdPublish(flags) {
       ? { description: readDescription(workDir, flags.description) }
       : {}),
   };
+
+  sayWhatPublishes(publishPreview(accountLine(auth, me, flags, org), org));
 
   // ── 1. Create it: the slides go up first, and each slide's narration
   // follows as it is made.
@@ -3597,10 +3972,7 @@ function synthesizeSlide(bin, slide, mp3, sidecar, flags, speed) {
       `${slide.slideKey}: this bisque-voice reported the word ` +
         `${spokenMarker}, so it read the pronunciation marker aloud and would ` +
         `caption it. It predates markers (0.1.15); update it, then run this ` +
-        `again:\n` +
-        (process.platform === "win32"
-          ? "  irm https://download.bisque.today/bisque-voice/install.ps1 | iex"
-          : "  curl -fsSL https://download.bisque.today/bisque-voice/install.sh | sh"),
+        `again:\n  node present.mjs install-voice`,
     );
   }
   if (result.words.length !== slide.wordCount) {
@@ -4439,6 +4811,7 @@ const BOOLEAN_FLAGS = new Set([
   "no-smoke",
   "require-audio",
   "prepublication-review",
+  "dry-run",
 ]);
 
 /**
@@ -4588,6 +4961,7 @@ async function cmdSpec(flags) {
 const USAGE = `usage:
   node present.mjs doctor  [--voice V] [--device auto|cpu|gpu] [--no-smoke]
   node present.mjs login   [--profile NAME]
+  node present.mjs install-voice
   node present.mjs claim-username <handle> [--profile NAME]
   node present.mjs spec    [--part core|format|<module>|portable|macos|recipe] [--out spec.md]
   node present.mjs plan    [--html index.html]
@@ -4609,12 +4983,21 @@ const USAGE = `usage:
                            [--engine E] [--align A|none] [--speed 1.0] [--match-macos]
                            [--device auto|cpu|gpu] [--audio-dir audio] [--all]
                            [--keep-open] [--best-effort] [--require-audio]
-                           [--profile NAME]
+                           [--dry-run] [--profile NAME]
   node present.mjs resume  --presentation ID|WATCH_URL [--dir DIR] [--profile NAME]
   node present.mjs wait    --presentation ID --survey ID [--interval 3] [--timeout 0]
                            [--settle 15]
                            [--profile NAME]
   node present.mjs finish  --presentation ID [--profile NAME]
+
+login asks for a key that can publish and change presentations and Documents
+and can't use connected tools. It never replaces a full key saved by
+bisque login. The page you approve it on shows this computer's name, to
+change or clear before it is sent.
+
+install-voice downloads one exact bisque-voice release, checks it against the
+SHA-256 kept in this skill (and Apple's signature on a Mac), and puts it in
+~/.bisque/bin. A version that is already as new is left alone.
 
 --voice/--engine fall back to the channel's, then the account's, settings on
 bisque.cloud (via /api/me) when omitted; --fallback-voice is used only when
@@ -4634,6 +5017,10 @@ BISQUE_DELIVERY), it requires --prepublication-review: pass that only when the
 user explicitly requested audio review before publication, not for ordinary
 verification. Authoring-only CI without those variables can still narrate for
 a later publisher. A later publish in the same voice and speed reuses the audio.
+
+publish prints the account, the visibility and every file before it uploads.
+--dry-run prints the same, and the same as JSON on stdout, then stops: it
+needs no account and makes no network call.
 
 --made-with credits the models behind the presentation. Pass the model you are
 running as ("Claude Opus 5", "GPT-5.4 mini"); the narrating voice is added for
@@ -4709,6 +5096,8 @@ async function main() {
       return cmdDoctor(flags);
     case "login":
       return cmdLogin(flags);
+    case "install-voice":
+      return cmdInstallVoice();
     case "claim-username":
       return cmdClaimUsername(rest, flags);
     case "spec":
@@ -4756,6 +5145,7 @@ const invokedDirectly =
 
 if (invokedDirectly) {
   main().catch((error) => {
+    if (error instanceof ConfigError) fail(error.message);
     if (error instanceof ApiError) {
       fail(
         `${error.status} ${error.code}: ${error.message}` +

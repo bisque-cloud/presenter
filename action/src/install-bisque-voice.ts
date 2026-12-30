@@ -6,9 +6,11 @@
 // exactly which bytes it fetches, and a change to what the server serves
 // fails the job rather than running.
 //
-// Bumping the engine is a two-line edit: VERSION, then the checksums, both
-// from that release's latest.json on
-// https://github.com/bisque-cloud/bisque-voice/releases.
+// The version and the checksums are the present skill's bisque-voice-pin.mjs,
+// which its own install-voice command reads too, so the skill and this action
+// install the same bytes. It is loaded when the install runs, not when this
+// file is imported: the publish step imports this file first and checks that
+// the agent left the skill alone second.
 import { createHash } from "node:crypto";
 import {
   chmodSync,
@@ -22,21 +24,16 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fail, run } from "./action-step.ts";
 
-export const VERSION = "0.1.45";
+interface VoicePin {
+  version: string;
+  /** SHA-256 of each release tarball, from that version's latest.json. */
+  checksums: Record<string, string>;
+}
 
-/** SHA-256 of each release tarball, from that version's latest.json. */
-export const CHECKSUMS: Record<string, string> = {
-  "aarch64-apple-darwin":
-    "70396e2b50e9d7e8250bec29a309fa8361b05ab7281bf3ac2d4df856849d1e98",
-  "x86_64-apple-darwin":
-    "c08327bcc7999907149f3c34cfd1fd19261e29af1f260ae354f9e7c3d6ace99d",
-  "x86_64-unknown-linux-gnu":
-    "3121989c1f55bff619290c731be377f1c37902e4d9bb19c13abadc50260a58d7",
-  "aarch64-unknown-linux-gnu":
-    "dd0baaddad73d1bf4a648813bad8f815dc6a84be6165f4cdb3957444ec3d2744",
-  "x86_64-pc-windows-msvc":
-    "97718dcc4ff29fe592f9c85a634e6536b8afaeb445e3942ac6e7994c24ec1902",
-};
+export async function voicePin(): Promise<VoicePin> {
+  const skill = "../../skills/present/scripts/bisque-voice-pin.mjs";
+  return (await import(skill)).VOICE_PIN;
+}
 
 /** The Rust target triple for a Node platform and architecture. */
 export function targetTriple(
@@ -72,7 +69,9 @@ export function sha256(file: string): string {
 }
 
 /** Download, verify and unpack the pinned release. A no-op if it is present. */
-export function installBisqueVoice(home: string = homedir()): string {
+export async function installBisqueVoice(
+  home: string = homedir(),
+): Promise<string> {
   const bin = binaryPath(home);
   if (existsSync(bin)) return bin;
 
@@ -82,19 +81,20 @@ export function installBisqueVoice(home: string = homedir()): string {
   } catch (err) {
     return fail(err instanceof Error ? err.message : String(err));
   }
-  const expected = CHECKSUMS[triple];
+  const { version, checksums } = await voicePin();
+  const expected = checksums[triple];
   if (!expected)
     return fail(
-      `No checksum recorded for ${triple}. Update CHECKSUMS in install-bisque-voice.ts.`,
+      `No checksum recorded for ${triple}. Update bisque-voice-pin.mjs.`,
     );
 
-  const url = `https://github.com/bisque-cloud/bisque-voice/releases/download/v${VERSION}/bisque-voice-${triple}.tar.gz`;
-  const staging = join(tmpdir(), `bisque-voice-${VERSION}-${triple}`);
+  const url = `https://github.com/bisque-cloud/bisque-voice/releases/download/v${version}/bisque-voice-${triple}.tar.gz`;
+  const staging = join(tmpdir(), `bisque-voice-${version}-${triple}`);
   const tarball = `${staging}.tar.gz`;
   rmSync(staging, { recursive: true, force: true });
   mkdirSync(staging, { recursive: true });
 
-  console.log(`bisque-voice ${VERSION} for ${triple}`);
+  console.log(`bisque-voice ${version} for ${triple}`);
   run("curl", ["-fsSL", "-o", tarball, url]);
 
   const got = sha256(tarball);
@@ -120,7 +120,7 @@ export function installBisqueVoice(home: string = homedir()): string {
 }
 
 if (process.argv[1] === new URL(import.meta.url).pathname) {
-  const bin = installBisqueVoice();
+  const bin = await installBisqueVoice();
   writeFileSync(
     process.env.GITHUB_ENV ?? "/dev/null",
     `BISQUE_VOICE=${bin}\n`,

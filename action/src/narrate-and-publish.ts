@@ -59,7 +59,7 @@ try {
 // and a slide without its audio fails the publish instead.
 const publishOnly = process.env.PUBLISH_ONLY === "true";
 if (!publishOnly) {
-  const bv = installBisqueVoice();
+  const bv = await installBisqueVoice();
   run(bv, ["--version"]);
 }
 
