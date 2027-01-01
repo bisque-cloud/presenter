@@ -53,7 +53,7 @@ inputs:
       The Claude Code release that runs a `claude-code-oauth-token`. Pinned for
       the same reason as opencode-version.
     required: false
-    default: "2.1.352"
+    default: "2.1.358"
   opencode-version:
     description: >-
       The OpenCode release that runs the model. Pinned so an upstream release
