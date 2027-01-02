@@ -1,0 +1,13 @@
+[
+  { "tag": "zh-CN", "name": "Chinese" },
+  { "tag": "en", "name": "English" },
+  { "tag": "fr-FR", "name": "French" },
+  { "tag": "de-DE", "name": "German" },
+  { "tag": "hi", "name": "Hindi" },
+  { "tag": "it", "name": "Italian" },
+  { "tag": "ja-JP", "name": "Japanese" },
+  { "tag": "ko-KR", "name": "Korean" },
+  { "tag": "pt", "name": "Portuguese" },
+  { "tag": "ru-RU", "name": "Russian" },
+  { "tag": "es", "name": "Spanish" }
+]

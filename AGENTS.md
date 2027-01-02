@@ -4,10 +4,11 @@ Instructions for AI coding agents working in this repository.
 
 ## What this repo is
 
-Three skills a coding agent installs to use Bisque: `present` (make a
+Four skills a coding agent installs to use Bisque: `present` (make a
 presentation people can watch and publish it), `watch` (read a published one
-as text), and `video` (render one to MP4). Each lives in `skills/<name>/` as a
-`SKILL.md` plus scripts. Install with
+as text), `video` (render one to MP4), and `translate` (publish one again in
+another language). Each lives in `skills/<name>/` as a `SKILL.md` plus
+scripts. Install with
 `npx skills add bisque-cloud/presenter`.
 
 ## Using the skills from an agent
@@ -34,10 +35,11 @@ as text), and `video` (render one to MP4). Each lives in `skills/<name>/` as a
 
 ## Where things are
 
-| Path              | What it is                                                                                                     |
-| ----------------- | -------------------------------------------------------------------------------------------------------------- |
-| `skills/present/` | Author, narrate locally, publish                                                                               |
-| `skills/watch/`   | Read a presentation's transcript and context                                                                   |
-| `skills/video/`   | Export a published presentation to MP4                                                                         |
-| `.claude-plugin/` | Plugin manifest for plugin-aware agents                                                                        |
-| `cowork/`         | The same skill for agents in a hosted sandbox that cannot narrate locally; publishes through the MCP connector |
+| Path                | What it is                                                                                                     |
+| ------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `skills/present/`   | Author, narrate locally, publish                                                                               |
+| `skills/watch/`     | Read a presentation's transcript and context                                                                   |
+| `skills/video/`     | Export a published presentation to MP4                                                                         |
+| `skills/translate/` | Publish a presentation again in another language                                                               |
+| `.claude-plugin/`   | Plugin manifest for plugin-aware agents                                                                        |
+| `cowork/`           | The same skill for agents in a hosted sandbox that cannot narrate locally; publishes through the MCP connector |

@@ -10,7 +10,6 @@ Your presentations live on [bisque.cloud](https://bisque.cloud) and can easily b
 
 When you use the default local narration it's **Free and unlimited** — nothing is billed per word.
 
-
 You can set up a GitHub Action to automatically create explainer videos for every PR in your repo. See
 [On every pull request](#on-every-pull-request-from-github-actions).
 
@@ -75,6 +74,16 @@ cites the slides it used. It works on anyone's public presentation, and it
 needs no account — sign in and your own private presentations open too.
 
 ![The watch skill answering a question about sandboxing from the presentation transcript, citing three slides](https://storage.googleapis.com/download.bisque.today/presenter/readme/watch-skill.png)
+
+## In another language
+
+Ask for a translation and the `translate` skill makes a second presentation:
+
+> Translate this presentation into Spanish.
+
+It keeps the slides and pictures, translates the text and the narration,
+narrates it in a voice that speaks the language, and publishes it at its own
+link. The original stays as it is.
 
 ## Turning it into a video
 
@@ -341,9 +350,9 @@ claude plugin install presenter@bisque-cloud
 ```
 
 Adding the marketplace installs nothing on its own; the second command installs
-`present`, `watch`, and `video` as the `presenter` plugin, so the main skill is
-`/presenter:present`. Inside a Claude Code session, the same two steps are
-`/plugin marketplace add bisque-cloud/presenter` and
+`present`, `watch`, `video`, and `translate` as the `presenter` plugin, so the
+main skill is `/presenter:present`. Inside a Claude Code session, the same two
+steps are `/plugin marketplace add bisque-cloud/presenter` and
 `/plugin install presenter@bisque-cloud`.
 
 In Claude Cowork, open **Customize → Plugins → Add marketplace**, enter
@@ -387,6 +396,7 @@ cp -r presenter/skills/present ~/.claude/skills/present   # Claude Code
 cp -r presenter/skills/present ~/.agents/skills/present   # Codex + Gemini
 cp -r presenter/skills/watch   ~/.claude/skills/watch     # optional
 cp -r presenter/skills/video   ~/.claude/skills/video     # optional, macOS
+cp -r presenter/skills/translate ~/.claude/skills/translate # optional
 ```
 
 ```powershell

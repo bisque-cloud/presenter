@@ -1,0 +1,27 @@
+# The Translate button: a host shows it in a presentation's menu, with a
+# submenu of the languages in choices/languages.json, and hands the prompt
+# below, filled in, to an agent with this skill and the present skill.
+buttons:
+  - id: translate
+    label: Translate
+    on: [presentation]
+    who: owner
+    choose:
+      language:
+        label: Language
+        from: choices/languages.json
+        show: name
+    makes: presentation
+    audience: same-as-source
+    uses: [present]
+    prompt: |
+      Translate the presentation "{source.title}" ({source.url},
+      presentation {source.id}, version {source.version}) into
+      {language.name} ({language.tag}) with the translate skill, pulling
+      it with --presentation {source.id} --version {source.version},
+      never another version.
+      Translate the slide text and the narration, narrate it with the
+      present skill in a voice that speaks {language.name}, and publish
+      it as a new presentation with
+      --presentation-id {output.id} --visibility {output.visibility}.
+      Leave the original as it is.
